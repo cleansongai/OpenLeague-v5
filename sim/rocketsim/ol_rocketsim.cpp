@@ -463,6 +463,32 @@ uint32_t ol_poll_events(ol_sim* s, ol_event* out, uint32_t cap) {
     return n;
 }
 
+int ol_get_hitbox(uint32_t hitbox, ol_hitbox_info* out) {
+    if (hitbox > OL_HITBOX_MERC) return -1;
+    const CarConfig& c = HitboxConfig(hitbox);
+    auto v3 = [](float* dst, const Vec& v) { dst[0] = v.x; dst[1] = v.y; dst[2] = v.z; };
+    v3(out->hitbox_size, c.hitboxSize);
+    v3(out->hitbox_offset, c.hitboxPosOffset);
+    out->front_wheel_radius = c.frontWheels.wheelRadius;
+    out->front_suspension_rest = c.frontWheels.suspensionRestLength;
+    v3(out->front_wheel_offset, c.frontWheels.connectionPointOffset);
+    out->back_wheel_radius = c.backWheels.wheelRadius;
+    out->back_suspension_rest = c.backWheels.suspensionRestLength;
+    v3(out->back_wheel_offset, c.backWheels.connectionPointOffset);
+    return 0;
+}
+
+uint32_t ol_get_pads(ol_sim* s, ol_pad_info* out, uint32_t cap) {
+    const auto& pads = s->arena->GetBoostPads();
+    uint32_t n = (uint32_t)std::min<size_t>(pads.size(), cap);
+    for (uint32_t i = 0; i < n; i++) {
+        const auto& c = pads[i]->config;
+        out[i].pos[0] = c.pos.x; out[i].pos[1] = c.pos.y; out[i].pos[2] = c.pos.z;
+        out[i].is_big = c.isBig;
+    }
+    return (uint32_t)pads.size();
+}
+
 uint32_t ol_arena_mesh_tri_count(void) { return (uint32_t)(g_arena_soup.size() / 9); }
 const float* ol_arena_mesh_verts(void) { return g_arena_soup.data(); }
 

@@ -95,6 +95,21 @@ typedef struct {
     float pad_cooldown[OL_MAX_PADS];
 } ol_state;
 
+/* Car geometry for rendering (uu). Wheel offsets are for one side; the other side mirrors Y. Car local axes: +X forward, +Y left, +Z up (RocketSim convention). */
+typedef struct {
+    float hitbox_size[3];        /* full size, not half */
+    float hitbox_offset[3];      /* offset of the hitbox from the car origin (centre of mass) */
+    float front_wheel_radius, front_suspension_rest;
+    float front_wheel_offset[3];
+    float back_wheel_radius, back_suspension_rest;
+    float back_wheel_offset[3];
+} ol_hitbox_info;
+
+typedef struct {
+    float pos[3];
+    uint32_t is_big;
+} ol_pad_info;
+
 typedef enum { OL_EVENT_GOAL = 1, OL_EVENT_BUMP = 2, OL_EVENT_DEMO = 3 } ol_event_type;
 
 typedef struct {
@@ -131,6 +146,11 @@ OL_EXPORT(ol_state_hash)      uint64_t    ol_state_hash(ol_sim* sim); /* FNV-1a 
 
 /* Events since last poll (oldest first). Returns count written. */
 OL_EXPORT(ol_poll_events)     uint32_t    ol_poll_events(ol_sim* sim, ol_event* out, uint32_t cap);
+
+/* Geometry for rendering. ol_get_hitbox: 0 ok. ol_get_pads: writes up to cap pads, returns count
+ * (same order as ol_state.pad_active). */
+OL_EXPORT(ol_get_hitbox)      int         ol_get_hitbox(uint32_t hitbox, ol_hitbox_info* out);
+OL_EXPORT(ol_get_pads)        uint32_t    ol_get_pads(ol_sim* sim, ol_pad_info* out, uint32_t cap);
 
 /* Arena collision for rendering/debug: triangle soup of OpenLeague's generated arena (mode SOCCAR). */
 OL_EXPORT(ol_arena_mesh_tri_count) uint32_t     ol_arena_mesh_tri_count(void);

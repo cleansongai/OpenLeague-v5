@@ -9,3 +9,8 @@ assetkit-output/
 node_modules/
 dist/
 *.wasm
+
+# web
+/web/node_modules/
+/web/dist/
+/web/test-shots/

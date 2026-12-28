@@ -39,6 +39,13 @@ export interface SimState {
   padCooldown: number[];
 }
 
+export interface HitboxInfo {
+  size: [number, number, number]; offset: [number, number, number];
+  frontWheel: { radius: number; suspensionRest: number; offset: [number, number, number] };
+  backWheel: { radius: number; suspensionRest: number; offset: [number, number, number] };
+}
+export interface PadInfo { pos: [number, number, number]; big: boolean; }
+
 export interface SimEvent { type: number; a: number; b: number; tick: bigint; }
 
 /** Physics preset (mirrors ol_config). Get defaults with OpenLeagueSim.defaultConfig(). */
@@ -86,6 +93,8 @@ interface Exports {
   ol_restore(sim: number, buf: number, len: number): number;
   ol_state_hash(sim: number): bigint;
   ol_poll_events(sim: number, out: number, cap: number): number;
+  ol_get_hitbox(hitbox: number, out: number): number;
+  ol_get_pads(sim: number, out: number, cap: number): number;
   ol_arena_mesh_tri_count(): number;
   ol_arena_mesh_verts(): number;
   ol_alloc(bytes: number): number;
@@ -200,6 +209,18 @@ export class OpenLeagueSim {
     return new Float32Array(this.x.memory.buffer, this.x.ol_arena_mesh_verts(), n * 9).slice();
   }
 
+  /** Hitbox and wheel geometry of a hitbox preset (uu, car-local: +X forward, +Y left, +Z up). */
+  hitbox(hitbox: number): HitboxInfo {
+    const p = this.scratch;
+    if (this.x.ol_get_hitbox(hitbox, p) !== 0) throw new Error(`unknown hitbox ${hitbox}`);
+    const v = this.view(p, 80), f = (i: number) => v.getFloat32(i * 4, true);
+    return {
+      size: [f(0), f(1), f(2)], offset: [f(3), f(4), f(5)],
+      frontWheel: { radius: f(6), suspensionRest: f(7), offset: [f(8), f(9), f(10)] },
+      backWheel: { radius: f(11), suspensionRest: f(12), offset: [f(13), f(14), f(15)] },
+    };
+  }
+
   /** @internal */ view(ptr: number, len: number) { return new DataView(this.x.memory.buffer, ptr, len); }
   /** @internal */ get scratchPtr() { return this.scratch; }
   private cstr(ptr: number): string {
@@ -286,6 +307,14 @@ export class Arena {
     v.setUint8(8, +car.hasFlipped); v.setUint8(9, +car.isDemoed); v.setUint8(10, +car.isSupersonic);
     v.setFloat32(12, car.boost, true); writeBody(v, 16, car.body);
     this.m.x.ol_set_car(this.sim, car.id, p);
+  }
+
+  /** Boost pad positions, same order as SimState.padActive. */
+  pads(): PadInfo[] {
+    const p = this.m.scratchPtr, n = Math.min(this.m.x.ol_get_pads(this.sim, p, 64), 64);
+    const v = this.m.view(p, 16 * 64), out: PadInfo[] = [];
+    for (let i = 0; i < n; i++) out.push({ pos: [v.getFloat32(i * 16, true), v.getFloat32(i * 16 + 4, true), v.getFloat32(i * 16 + 8, true)], big: v.getUint32(i * 16 + 12, true) !== 0 });
+    return out;
   }
 
   /** Bit-exact snapshot (same build only). Use for rollback and replay scrubbing. */

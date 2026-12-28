@@ -66,12 +66,18 @@ _Last updated: 2026-12-28_
 - Notes for later: report the solver-timestep first-tick issue upstream; tune the arena ramp radius in Phase 2;
   the parity harness (§6) can reuse the golden replays.
 
-### Phase 2: Web client (playable freeplay)
-- Renderer: WebGPU with a WebGL2 fallback
-- Controls: gamepad plus keyboard and mouse, rebindable. Ball cam and car cam with RL-style camera settings.
-- Original default car (several hitbox presets) and arena: visual meshes plus OpenLeague's own collision meshes
-- HUD: boost, speed, a training overlay (ball prediction, touch info)
-- Freeplay, kickoff practice, replay save and scrub
+### Phase 2: Web client (playable freeplay) — first playable ✅ (2026-12-28)
+- [x] three.js renderer (WebGL2). WebGPU later.
+- [x] Keyboard + mouse + gamepad (standard mapping), air roll on powerslide. Rebinding menu: TODO
+- [x] Ball cam / car cam with the usual default settings (110 FOV, 270 distance, 110 height, -3°, 0.45 stiffness)
+- [x] Original car (sized from the sim hitbox), ball, arena, boost pads. No game assets.
+- [x] HUD: boost, speed, supersonic, score, toasts, controls card
+- [x] Freeplay, kickoffs, goals + auto reset, ball pop, ball prediction, simple bot opponent
+- [x] Pause + rewind 30 s (snapshots + recorded inputs) and "play from here"
+- [x] Headless browser test (`web/test_browser.py`)
+- [ ] Save/load replay files from the client, replay camera
+- [ ] Camera settings menu, rebinding, hitbox choice (moves into the Phase 3 garage)
+- [ ] Tune the arena ramp radius and car visuals against reference footage
 
 ### Phase 3: Basic garage
 - Bodies (each mapped to a hitbox preset), paint colors, decals, wheels and boost trails, all from original art

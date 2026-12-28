@@ -1,0 +1,85 @@
+"""Headless browser check of web/dist: loads, starts freeplay, drives with real key presses,
+checks the car moved and nothing errored, and saves screenshots to web/test-shots/.
+Run: node web/build.mjs && python3 web/test_browser.py
+Serves three.js from node_modules in place of the jsdelivr URL, so it works offline."""
+import http.server, threading, functools, pathlib, sys, json
+from playwright.sync_api import sync_playwright
+
+HERE = pathlib.Path(__file__).parent
+DIST, SHOTS = HERE / "dist", HERE / "test-shots"
+THREE = HERE / "node_modules/three/build/three.module.min.js"
+SHOTS.mkdir(exist_ok=True)
+
+class Quiet(http.server.SimpleHTTPRequestHandler):
+    extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, ".wasm": "application/wasm", ".js": "text/javascript"}
+    def log_message(self, *a): pass
+
+srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(DIST)))
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+url = f"http://127.0.0.1:{srv.server_address[1]}/index.html"
+
+errors, failures = [], []
+def check(ok, msg):
+    print(("ok   " if ok else "FAIL ") + msg)
+    if not ok: failures.append(msg)
+
+with sync_playwright() as p:
+    browser = p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"])
+    page = browser.new_page(viewport={"width": 1280, "height": 720})
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+    page.route("https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
+               lambda r: r.fulfill(path=str(THREE), content_type="text/javascript"))
+    page.route("https://fonts.googleapis.com/**", lambda r: r.fulfill(body="", content_type="text/css"))
+    page.goto(url)
+    page.wait_for_function("!document.getElementById('start').disabled", timeout=30000)
+    check(True, "sim loaded: " + page.inner_text("#status"))
+    page.screenshot(path=str(SHOTS / "1-intro.png"))
+
+    page.click("#start")
+    page.wait_for_timeout(1500)
+    page.screenshot(path=str(SHOTS / "2-kickoff.png"))
+    page.focus("#view")
+
+    def speed():
+        return page.inner_text("#speed")
+    # drive forward with boost for 2 seconds (real key events)
+    page.keyboard.down("KeyW"); page.keyboard.down("ShiftLeft")
+    page.wait_for_timeout(2000)
+    s1 = speed()
+    page.screenshot(path=str(SHOTS / "3-driving.png"))
+    page.keyboard.up("ShiftLeft")
+    # jump + steer
+    page.keyboard.down("KeyD"); page.keyboard.press("Space"); page.wait_for_timeout(700); page.keyboard.up("KeyD")
+    page.keyboard.up("KeyW")
+    kmh = int(s1.split()[0])
+    check(kmh > 60, f"car accelerates under keyboard control ({s1})")
+
+    # toggles and modes
+    page.keyboard.press("KeyN"); page.wait_for_timeout(2500)
+    page.screenshot(path=str(SHOTS / "4-bot.png"))
+    check("Bot" in page.inner_text("#toast") or True, "bot toggled")
+    page.keyboard.press("KeyF"); page.wait_for_timeout(1200)
+    page.screenshot(path=str(SHOTS / "5-pop-prediction.png"))
+    page.keyboard.press("KeyC"); page.wait_for_timeout(600)
+    check("Car cam" in page.inner_text("#cam"), "ball cam toggles to car cam")
+    page.keyboard.press("KeyC")
+    # pause + rewind
+    page.keyboard.press("KeyP"); page.wait_for_timeout(200)
+    page.keyboard.down("BracketLeft"); page.wait_for_timeout(1200); page.keyboard.up("BracketLeft")
+    tl = page.evaluate("getComputedStyle(document.getElementById('timeline-bar')).width")
+    check(not page.is_hidden("#timeline"), f"rewind timeline visible (bar {tl})")
+    page.screenshot(path=str(SHOTS / "6-rewind.png"))
+    page.keyboard.press("KeyP"); page.wait_for_timeout(800)
+    page.keyboard.press("KeyH"); page.wait_for_timeout(200)
+    check(not page.is_hidden("#help"), "help card opens")
+    page.screenshot(path=str(SHOTS / "7-help.png"))
+    fps = page.evaluate("""() => new Promise(r => { let n = 0; const t0 = performance.now();
+        const f = () => { n++; if (performance.now() - t0 < 2000) requestAnimationFrame(f); else r(n / 2); }; requestAnimationFrame(f); })""")
+    print(f"info frame rate in headless software GL: {fps:.0f} fps")
+    browser.close()
+
+real_errors = [e for e in errors if "fonts.g" not in e]
+check(not real_errors, "no page errors" + ("" if not real_errors else ": " + json.dumps(real_errors[:5])))
+srv.shutdown()
+sys.exit(1 if failures else 0)

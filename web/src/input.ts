@@ -1,0 +1,98 @@
+// Keyboard, mouse and gamepad -> sim input. Bindings are plain data so a rebinding menu can edit them later.
+import type { Input } from '../sim/openleague-sim.ts';
+
+export interface Actions {
+  throttle: number; steer: number; pitch: number; yaw: number; roll: number;
+  jump: boolean; boost: boolean; slide: boolean; // slide = powerslide on ground, air roll in the air
+  ballCamToggle: boolean; reset: boolean; kickoff: boolean; pause: boolean; help: boolean;
+  scrubBack: boolean; scrubFwd: boolean; bot: boolean; unlimited: boolean; pop: boolean; prediction: boolean;
+}
+
+export const KEYS = {
+  forward: ['KeyW', 'ArrowUp'], back: ['KeyS', 'ArrowDown'], left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'],
+  rollLeft: ['KeyQ'], rollRight: ['KeyE'], jump: ['Space'], boost: ['ShiftLeft', 'ShiftRight'], slide: ['ControlLeft', 'ControlRight', 'AltLeft'],
+  ballCam: ['KeyC'], reset: ['KeyR'], kickoff: ['KeyT'], pause: ['KeyP'], help: ['KeyH', 'Slash'],
+  scrubBack: ['BracketLeft', 'Comma'], scrubFwd: ['BracketRight', 'Period'], bot: ['KeyN'], unlimited: ['KeyU'], pop: ['KeyF'], prediction: ['KeyV'],
+};
+
+// Standard gamepad mapping (https://w3c.github.io/gamepad/#remapping)
+const PAD = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, BACK: 8, START: 9, DPAD_L: 14, DPAD_R: 15 };
+const DEADZONE = 0.12;
+
+export class Controls {
+  private down = new Set<string>();
+  private mouse = new Set<number>();
+  private prevEdges: Record<string, boolean> = {};
+  gamepadName = '';
+
+  constructor(target: HTMLElement) {
+    addEventListener('keydown', (e) => {
+      if (e.repeat) return;
+      this.down.add(e.code);
+      if (Object.values(KEYS).some((k) => k.includes(e.code))) e.preventDefault();
+    });
+    addEventListener('keyup', (e) => this.down.delete(e.code));
+    addEventListener('blur', () => { this.down.clear(); this.mouse.clear(); });
+    target.addEventListener('mousedown', (e) => { this.mouse.add(e.button); });
+    addEventListener('mouseup', (e) => this.mouse.delete(e.button));
+    target.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+
+  private key(list: string[]) { return list.some((k) => this.down.has(k)); }
+
+  /** Rising edge: true once per press. */
+  private edge(name: string, held: boolean) {
+    const was = this.prevEdges[name] ?? false;
+    this.prevEdges[name] = held;
+    return held && !was;
+  }
+
+  read(): Actions {
+    const k = KEYS;
+    let throttle = (this.key(k.forward) ? 1 : 0) - (this.key(k.back) ? 1 : 0);
+    let steer = (this.key(k.right) ? 1 : 0) - (this.key(k.left) ? 1 : 0);
+    let pitch = -throttle; // keyboard: forward = nose down, like the default controller layout
+    let roll = (this.key(k.rollRight) ? 1 : 0) - (this.key(k.rollLeft) ? 1 : 0);
+    let jump = this.key(k.jump) || this.mouse.has(2);
+    let boost = this.key(k.boost) || this.mouse.has(0);
+    let slide = this.key(k.slide);
+    const btn = { ballCam: this.key(k.ballCam), reset: this.key(k.reset), kickoff: this.key(k.kickoff), pause: this.key(k.pause),
+      help: this.key(k.help), scrubBack: this.key(k.scrubBack), scrubFwd: this.key(k.scrubFwd), bot: this.key(k.bot),
+      unlimited: this.key(k.unlimited), pop: this.key(k.pop), prediction: this.key(k.prediction) };
+
+    const pads = typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : [];
+    const gp = Array.from(pads ?? []).find((p) => p && p.connected);
+    this.gamepadName = gp?.id ?? '';
+    if (gp) {
+      const ax = (i: number) => { const v = gp.axes[i] ?? 0; return Math.abs(v) < DEADZONE ? 0 : (v - Math.sign(v) * DEADZONE) / (1 - DEADZONE); };
+      const b = (i: number) => !!gp.buttons[i]?.pressed;
+      const t = (i: number) => gp.buttons[i]?.value ?? 0;
+      const lx = ax(0), ly = ax(1);
+      const trig = t(PAD.RT) - t(PAD.LT);
+      if (Math.abs(trig) > 0.05) throttle = trig;
+      if (lx) steer = lx;
+      if (ly) pitch = ly; // stick up (negative) = nose down
+      if (b(PAD.LB)) roll = -1;
+      if (b(PAD.RB)) roll = 1;
+      jump ||= b(PAD.A); boost ||= b(PAD.B); slide ||= b(PAD.X);
+      btn.ballCam ||= b(PAD.Y); btn.reset ||= b(PAD.BACK); btn.pause ||= b(PAD.START);
+      btn.scrubBack ||= b(PAD.DPAD_L); btn.scrubFwd ||= b(PAD.DPAD_R);
+    }
+
+    // Air roll: while "slide" is held, left/right rolls instead of yawing (like the default bindings)
+    const yaw = slide ? 0 : steer;
+    if (slide && !roll) roll = steer;
+
+    return {
+      throttle, steer, pitch, yaw, roll, jump, boost, slide,
+      ballCamToggle: this.edge('ballCam', btn.ballCam), reset: this.edge('reset', btn.reset),
+      kickoff: this.edge('kickoff', btn.kickoff), pause: this.edge('pause', btn.pause), help: this.edge('help', btn.help),
+      scrubBack: btn.scrubBack, scrubFwd: btn.scrubFwd, bot: this.edge('bot', btn.bot),
+      unlimited: this.edge('unlimited', btn.unlimited), pop: this.edge('pop', btn.pop), prediction: this.edge('prediction', btn.prediction),
+    };
+  }
+}
+
+export function toSimInput(a: Actions): Input {
+  return { throttle: a.throttle, steer: a.steer, pitch: a.pitch, yaw: a.yaw, roll: a.roll, jump: a.jump, boost: a.boost, handbrake: a.slide };
+}

@@ -25,6 +25,9 @@ check(sim.backend === 'rocketsim', `backend = ${sim.backend}, api v${sim.apiVers
   check(s.tick === 240n && s.cars.length === 1 && s.padActive.length === 34, `state: tick ${s.tick}, ${s.cars.length} car, ${s.padActive.length} pads`);
   const v = s.cars[0].body.vel; const speed = Math.hypot(v[0], v[1], v[2]);
   check(speed > 1500 && s.cars[0].boost < 100, `car accelerates with boost (speed ${speed.toFixed(0)} uu/s, boost ${s.cars[0].boost.toFixed(1)})`);
+  const pads = arena.pads(), hb = sim.hitbox(Hitbox.Octane);
+  check(pads.length === 34 && pads.filter(p => p.big).length === 6, `pads: ${pads.length} (${pads.filter(p => p.big).length} big)`);
+  check(Math.abs(hb.size[0] - 120.5) < 0.1 && hb.backWheel.radius > hb.frontWheel.radius, `octane hitbox ${hb.size.map(n => n.toFixed(1)).join(' x ')}`);
   check(sim.arenaMesh().length / 9 > 100, `arena mesh: ${sim.arenaMesh().length / 9} triangles`);
   arena.destroy();
 }
