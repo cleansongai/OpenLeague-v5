@@ -17,6 +17,7 @@ export const toThree = (x: number, y: number, z: number, out = new THREE.Vector3
 export class ChaseCamera {
   readonly cam: THREE.PerspectiveCamera;
   ballCam = true;
+  walls = true;
   settings: CameraSettings = { ...DEFAULT_CAMERA };
   private pos = new THREE.Vector3(0, 300, -4500);
   private look = new THREE.Vector3();
@@ -25,7 +26,7 @@ export class ChaseCamera {
   private initialized = false;
 
   constructor() {
-    this.cam = new THREE.PerspectiveCamera(70, 16 / 9, 8, 40000);
+    this.cam = new THREE.PerspectiveCamera(70, 16 / 9, 8, 60000);
   }
 
   resize(w: number, h: number) {
@@ -65,9 +66,10 @@ export class ChaseCamera {
     }
     const desired = car.clone().addScaledVector(this.flat, -s.distance);
     desired.y += s.height;
-    // Keep the camera inside the arena (ceiling 2048, side walls 4096)
-    desired.y = Math.min(Math.max(desired.y, 30), 2000);
-    desired.x = Math.min(Math.max(desired.x, -4050), 4050);
+    if (this.walls) { // keep the camera inside the stadium (ceiling 2048, side walls 4096)
+      desired.y = Math.min(Math.max(desired.y, 30), 2000);
+      desired.x = Math.min(Math.max(desired.x, -4050), 4050);
+    }
 
     const kp = this.initialized ? 1 - Math.exp(-dt * (10 + 30 * s.stiffness)) : 1;
     this.pos.lerp(desired, kp);

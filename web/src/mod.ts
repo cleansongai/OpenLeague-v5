@@ -3,11 +3,17 @@
 // import rejects unlisted or altered files and clamps every value to a safe range.
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import type { Config } from '../sim/openleague-sim.ts';
-import { clampPiece, PIECE_KINDS, type Piece } from './pieces.ts';
+import { clampMap, clampPiece, clampZone, PIECE_KINDS, type Piece, type Zone } from './pieces.ts';
+import type { AssetRef } from './assets.ts';
+
+/** How exportMod/importMod reach imported 3D files (passed in, so this file also runs in Node tests). */
+export interface AssetAccess { bytes(id: string): Uint8Array | null; add(ref: AssetRef, bytes: Uint8Array): Promise<unknown>; }
+const NO_ASSETS: AssetAccess = { bytes: () => null, add: async () => { throw new Error('this mod has 3D files, which can\'t be loaded here'); } };
 import { DEFAULT_CREATIVE, type Creative, type CustomCar } from './settings.ts';
 
 export const MOD_FORMAT = 1;
-const MAX_MOD_BYTES = 16 * 1024 * 1024;
+const MAX_MOD_BYTES = 64 * 1024 * 1024;
+export const MAX_PIECES = 1000, MAX_ZONES = 300;
 
 /** Physics fields a mod may set, with allowed ranges. */
 export const PHYSICS_LIMITS: Partial<Record<keyof Config, [number, number]>> = {
@@ -52,9 +58,11 @@ export function sanitizeCar(c: Partial<CustomCar>): CustomCar {
 
 export function sanitizePieces(list: unknown): Piece[] {
   if (!Array.isArray(list)) return [];
-  const kinds = new Set(PIECE_KINDS.map((k) => k.kind));
-  return list.slice(0, 200).filter((p) => p && kinds.has(p.kind))
-    .map((p) => clampPiece({ kind: p.kind, x: +p.x, y: +p.y, rot: +p.rot, w: +p.w, l: +p.l, h: +p.h }));
+  const kinds = new Set<string>([...PIECE_KINDS.map((k) => k.kind), 'mesh']);
+  return list.slice(0, MAX_PIECES).filter((p) => p && kinds.has(p.kind)).map((p) => clampPiece(p));
+}
+export function sanitizeZones(list: unknown): Zone[] {
+  return Array.isArray(list) ? list.slice(0, MAX_ZONES).filter((z) => z && typeof z === 'object').map((z) => clampZone(z)) : [];
 }
 
 async function sha256(data: Uint8Array) {
@@ -78,12 +86,23 @@ function bytesToDataUrl(bytes: Uint8Array, mime: string) {
   return `data:${mime};base64,${btoa(s)}`;
 }
 
-export async function exportMod(c: Creative, author = 'player'): Promise<Uint8Array> {
+export async function exportMod(c: Creative, author = 'player', assets: AssetAccess = NO_ASSETS): Promise<Uint8Array> {
   const id = (c.name || 'mod').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'mod';
   const files: Record<string, Uint8Array> = {};
   const provides: string[] = [];
   if (Object.keys(c.physics).length) { files['physics/main.json'] = strToU8(JSON.stringify(c.physics, null, 2)); provides.push('physics'); }
-  if (c.pieces.length) { files['arenas/main/pieces.json'] = strToU8(JSON.stringify(c.pieces, null, 2)); provides.push('arena'); }
+  if (c.pieces.length || c.zones.length || c.map.base === 'open') {
+    files['arenas/main/map.json'] = strToU8(JSON.stringify(c.map, null, 2));
+    files['arenas/main/pieces.json'] = strToU8(JSON.stringify(c.pieces, null, 2));
+    files['arenas/main/zones.json'] = strToU8(JSON.stringify(c.zones, null, 2));
+    const used = c.assets.filter((a) => c.pieces.some((p) => p.asset === a.id));
+    if (used.length) files['arenas/main/assets.json'] = strToU8(JSON.stringify(used, null, 2));
+    for (const a of used) {
+      const b = assets.bytes(a.id); if (!b) throw new Error(`"${a.name}" isn't loaded, so the map can't be packed. Import that file again.`);
+      files[`arenas/main/assets/${a.id}.${a.ext}`] = b;
+    }
+    provides.push('arena');
+  }
   if (c.car.enabled) {
     const { model, ...car } = c.car;
     files['cars/main/car.json'] = strToU8(JSON.stringify(car, null, 2));
@@ -100,13 +119,13 @@ export async function exportMod(c: Creative, author = 'player'): Promise<Uint8Ar
     if (official.has(hashes[path])) throw new Error(`${path} matches an official game asset and can't be shared`);
   }
   const manifest = { format: MOD_FORMAT, id: `${author}.${id}`, name: c.name || 'My mod', version: '1.0.0', author,
-    license: 'CC-BY-4.0', openleague: '>=0.5.0', provides, scriptOn: c.scriptOn, files: hashes };
+    license: 'CC-BY-4.0', openleague: '>=0.6.0', provides, scriptOn: c.scriptOn, files: hashes };
   files['manifest.json'] = strToU8(JSON.stringify(manifest, null, 2));
   return zipSync(files, { level: 6 });
 }
 
-export async function importMod(bytes: Uint8Array): Promise<Creative> {
-  if (bytes.length > MAX_MOD_BYTES) throw new Error('Mod is larger than 16 MB');
+export async function importMod(bytes: Uint8Array, assets: AssetAccess = NO_ASSETS): Promise<Creative> {
+  if (bytes.length > MAX_MOD_BYTES) throw new Error('Mod is larger than 64 MB');
   let files: Record<string, Uint8Array>;
   try { files = unzipSync(bytes); } catch { throw new Error('Not a valid .olmod (zip) file'); }
   if (!files['manifest.json']) throw new Error('manifest.json is missing');
@@ -121,10 +140,20 @@ export async function importMod(bytes: Uint8Array): Promise<Creative> {
   }
   const json = (p: string) => (files[p] ? JSON.parse(strFromU8(files[p])) : null);
   const car = json('cars/main/car.json');
+  const refs: AssetRef[] = [];
+  for (const a of (json('arenas/main/assets.json') ?? []).slice(0, 200)) {
+    const id = String(a.id), ext = String(a.ext); if (!/^[0-9a-f]{20}$/.test(id) || !/^(glb|fbx|obj|stl)$/.test(ext)) throw new Error('The map lists an invalid 3D file');
+    const b = files[`arenas/main/assets/${id}.${ext}`]; if (!b) throw new Error('A 3D file listed by the map is missing');
+    if (!(await sha256(b)).startsWith(`sha256:${id}`)) throw new Error('A 3D file does not match its id');
+    const ref = { id, name: String(a.name ?? 'model').slice(0, 60), ext }; await assets.add(ref, b); refs.push(ref);
+  }
   return {
     name: String(m.name ?? 'Imported mod').slice(0, 60),
     physics: sanitizePhysics(json('physics/main.json') ?? {}),
+    map: clampMap(json('arenas/main/map.json') ?? undefined),
     pieces: sanitizePieces(json('arenas/main/pieces.json')),
+    zones: sanitizeZones(json('arenas/main/zones.json')),
+    assets: refs,
     car: car ? sanitizeCar({ ...car, enabled: true, model: files['cars/main/body.glb'] ? bytesToDataUrl(files['cars/main/body.glb'], 'model/gltf-binary') : null })
       : { ...DEFAULT_CREATIVE.car },
     script: files['modes/main/main.lua'] ? strFromU8(files['modes/main/main.lua']).slice(0, 100_000) : '',

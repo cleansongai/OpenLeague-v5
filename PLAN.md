@@ -101,12 +101,23 @@ _Last updated: 2026-12-28_
 - [x] Sim API v1: `ol_set_config` (live physics), `ol_add_car_custom` (custom hitbox), `ol_add_static_mesh` (arena pieces). All rebuild the arena in canonical order so edits stay deterministic and rollback-exact; snapshots carry config and pieces (`sim/tests/creative.c`, native == WASM)
 - [x] Physics panel: 7 presets + 10 sliders + flags, applied live
 - [x] Car builder: hitbox size, ride height, wheel radii from any base body; import a .glb look fitted to the hitbox; hitbox outline in the preview
-- [x] Arena builder: top-down drag-and-drop editor with blocks, ramps, kickers, pillars and walls (what you see is the exact collision)
+- [x] Arena builder: replaced by the in-world map editor (see Phase 6)
 - [x] Lua game modes (fengari, sandboxed: safe libs only, instruction budget, seeded random) with 3 examples (`web/sim/script_test.ts`)
 - [x] `.olmod` export/import (zip + sha256 manifest, value clamping, no executables), copy/paste as text, official-asset fingerprint refusal hook (`openleague.official-fingerprints`, filled by AssetKit later)
-- [ ] Custom boost pad layouts, goals and arena shells; more piece types (curves, half-pipes)
 - [ ] Rewind with scripts (needs script state in snapshots)
-- [ ] glTF import for arena visuals; mod thumbnails
+- [ ] Mod thumbnails
+
+### Phase 6: Map making ✅ first version (2026-12-28)
+Goal: beat the UDK + Kismet + map-loader workflow for custom map makers.
+- [x] In-world editor (`web/src/editor.ts`): fly camera, move/rotate/scale handles, snapping, undo/redo, Tab to play instantly
+- [x] Drop in .glb/.fbx/.obj/.stl with automatic collision; `UCX_`/`_nocol`/`OL_*` object names (`web/src/assets.ts`)
+- [x] Open worlds without the stadium; moving and spinning pieces that cars ride, bit-exact under rollback (`sim/tests/movers.c`)
+- [x] Zones: start, checkpoint, finish, boost, launcher, teleport, reset, goal, script trigger; course clock, splits, best-run ghost
+- [x] Skyline Run and Freestyle Park, made from the same parts; an autopilot finishes Skyline Run in tests (`web/sim/maps_test.ts`)
+- [x] Car materials: glass, lights, trim, shader decals, clean rims
+- [ ] Online play with friends (the biggest gap)
+- [ ] Moving or removing the stadium's own boost pads; multi-select, prefabs, spline roads; curved path movers
+- [ ] Per-map leaderboards and thumbnails in the mod directory
 
 ### → v1.0 release = Phases 0–5, with AssetKit available as an optional download
 

@@ -1,7 +1,9 @@
 // three.js scene: OpenLeague's own arena, car and ball art (no game assets), drawn from sim state.
 import * as THREE from 'three';
+import type { MapInfo, Piece, Zone } from './pieces.ts';
 import type { HitboxInfo, PadInfo, SimState, Body } from '../sim/openleague-sim.ts';
 import { toThree } from './camera.ts';
+import { MapView } from './mapview.ts';
 import { SHADES, ACCENTS, RIMS, FLAMES, BODIES, type BodyId, type CarStyle } from './settings.ts';
 
 // ---------- modelled cars (web/assets/cars, converted from the source STLs in assets/source/cars) ----------
@@ -20,41 +22,10 @@ const CAR_FIT: Record<string, { front: number; back: number; wheelZ: number; whe
   arrow: { front: 47.63, back: -46.71, wheelZ: 38.9, wheelRadius: 12.5, rest: 18.36 },
   brick: { front: 38.25, back: -36.96, wheelZ: 39.92, wheelRadius: 14.0, rest: 18.69 },
 };
-interface CarAsset { body: THREE.BufferGeometry; rim: THREE.BufferGeometry; tire: THREE.BufferGeometry; wheelRadius: number; }
+/** Named parts written by assets/source/cars/convert.py: paint glass trim accent metal head tail / wheel. */
+interface CarAsset { body: Map<string, THREE.BufferGeometry>; wheel: THREE.BufferGeometry; wheelRadius: number; }
 const assetCache = new Map<string, Promise<CarAsset>>();
 const sharedGeometry = new Set<THREE.BufferGeometry>(); // model geometry is shared by every car of that body
-
-function geometryOf(obj: THREE.Object3D): THREE.BufferGeometry {
-  let g: THREE.BufferGeometry | null = null;
-  obj.traverse((n) => { if (!g && (n as THREE.Mesh).isMesh) g = (n as THREE.Mesh).geometry; });
-  if (!g) throw new Error('no mesh in model');
-  return g;
-}
-
-/** Split a wheel into rim and tyre by distance from the axle, so each can take its own material. */
-function splitWheel(g: THREE.BufferGeometry) {
-  const src = g.index ? g.toNonIndexed() : g;
-  const pos = src.getAttribute('position'), nrm = src.getAttribute('normal');
-  let R = 0;
-  for (let i = 0; i < pos.count; i++) R = Math.max(R, Math.hypot(pos.getX(i), pos.getY(i)));
-  const rim: number[] = [], tire: number[] = [], rimN: number[] = [], tireN: number[] = [];
-  for (let t = 0; t < pos.count; t += 3) {
-    let r = 0;
-    for (let k = 0; k < 3; k++) r += Math.hypot(pos.getX(t + k), pos.getY(t + k)) / 3;
-    const [P, N] = r < R * 0.7 ? [rim, rimN] : [tire, tireN];
-    for (let k = 0; k < 3; k++) {
-      P.push(pos.getX(t + k), pos.getY(t + k), pos.getZ(t + k));
-      if (nrm) N.push(nrm.getX(t + k), nrm.getY(t + k), nrm.getZ(t + k));
-    }
-  }
-  const make = (p: number[], n: number[]) => {
-    const out = new THREE.BufferGeometry();
-    out.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
-    if (n.length) out.setAttribute('normal', new THREE.Float32BufferAttribute(n, 3)); else out.computeVertexNormals();
-    return out;
-  };
-  return { rim: make(rim, rimN), tire: make(tire, tireN), radius: R };
-}
 
 export function loadCarAsset(name: string): Promise<CarAsset> {
   let p = assetCache.get(name);
@@ -62,15 +33,75 @@ export function loadCarAsset(name: string): Promise<CarAsset> {
     p = import('three/addons/loaders/GLTFLoader.js').then(async ({ GLTFLoader }) => {
       const loader = new GLTFLoader();
       const [b, w] = await Promise.all([loader.loadAsync(`assets/cars/${name}/body.glb`), loader.loadAsync(`assets/cars/${name}/wheel.glb`)]);
-      const body = geometryOf(b.scene);
-      if (!body.getAttribute('normal')) body.computeVertexNormals();
-      const wheel = splitWheel(geometryOf(w.scene));
-      [body, wheel.rim, wheel.tire].forEach((g) => sharedGeometry.add(g));
-      return { body, rim: wheel.rim, tire: wheel.tire, wheelRadius: wheel.radius };
+      const parts = (root: THREE.Object3D) => {
+        const out = new Map<string, THREE.BufferGeometry>();
+        root.traverse((n) => {
+          const m = n as THREE.Mesh; if (!m.isMesh) return;
+          if (!m.geometry.getAttribute('normal')) m.geometry.computeVertexNormals();
+          sharedGeometry.add(m.geometry); out.set(m.name, m.geometry);
+        });
+        return out;
+      };
+      const body = parts(b.scene), wheel = parts(w.scene).get('wheel');
+      if (!body.get('paint') || !wheel) throw new Error('car model is missing parts');
+      wheel.computeBoundingBox();
+      return { body, wheel, wheelRadius: wheel.boundingBox!.max.y };
     });
     assetCache.set(name, p);
   }
   return p;
+}
+
+/** Car paint with the decal drawn in the shader (crisp at any distance, follows every curve). */
+function paintMaterial(st: ResolvedStyle, roofOnly: boolean) {
+  const mat = new THREE.MeshPhysicalMaterial(roofOnly
+    ? { color: 0x0a0f18, metalness: 0.1, roughness: 0.08, clearcoat: 1, clearcoatRoughness: 0.04 }
+    : { color: st.paint, metalness: 0.45, roughness: 0.38, clearcoat: 1, clearcoatRoughness: 0.12 });
+  const uniforms = { uPaint: { value: new THREE.Color(st.paint) }, uAccent: { value: new THREE.Color(st.accent) }, uDecal: { value: st.decal } };
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, uniforms);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vLocal; varying vec3 vLocalN;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLocal = position; vLocalN = normal;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vLocal; varying vec3 vLocalN; uniform vec3 uPaint; uniform vec3 uAccent; uniform int uDecal;')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        float up = normalize(vLocalN).y, az = abs(vLocal.z);
+        float aa = max(fwidth(az), 0.02);
+        float stripe = uDecal == 0 ? 1.0 - smoothstep(7.0 - aa, 7.0 + aa, az)
+          : uDecal == 1 ? smoothstep(5.0 - aa, 5.0 + aa, az) * (1.0 - smoothstep(11.0 - aa, 11.0 + aa, az)) : 0.0;
+        ${roofOnly ? `float roof = smoothstep(0.955, 0.965, up);
+        diffuseColor.rgb = mix(diffuseColor.rgb, mix(uPaint, uAccent, stripe), roof);`
+        : 'diffuseColor.rgb = mix(diffuseColor.rgb, uAccent, stripe * smoothstep(0.25, 0.35, up));'}`);
+  };
+  mat.customProgramCacheKey = () => (roofOnly ? 'ol-glass' : 'ol-paint');
+  return mat;
+}
+
+/** One wheel mesh: rim colour inside the bead radius, rubber outside. */
+function wheelMaterial(st: ResolvedStyle, R: number) {
+  const mat = new THREE.MeshStandardMaterial({ color: st.rim, metalness: 0.6, roughness: 0.3 });
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uBead = { value: R * 0.66 };
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vWheel;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWheel = position.xy;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vWheel; uniform float uBead;')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        float wr = length(vWheel); float rubber = smoothstep(uBead - max(fwidth(wr), 0.02), uBead + max(fwidth(wr), 0.02), wr);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.008, 0.009, 0.011), rubber);`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.92, rubber);')
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 0.0, rubber);');
+  };
+  mat.customProgramCacheKey = () => 'ol-wheel';
+  return mat;
+}
+
+/** Soft studio reflections (generated, no image files) so paint, glass and metal look like themselves. */
+export function applyEnvironment(renderer: THREE.WebGLRenderer, scene: THREE.Scene, intensity: number) {
+  import('three/addons/environments/RoomEnvironment.js').then(({ RoomEnvironment }) => {
+    const pm = new THREE.PMREMGenerator(renderer);
+    scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environmentIntensity = intensity;
+    pm.dispose();
+  }).catch(() => { /* reflections are optional */ });
 }
 
 export const TEAM_COLORS = [0x2f7cf6, 0xff8a1c];
@@ -320,15 +351,24 @@ export class CarModel {
     // Line the model's arches up with the physics axles (centre to centre)
     const axleMid = (hb.frontWheel.offset[0] + hb.backWheel.offset[0]) / 2;
     const bodyX = axleMid - (fit.front + fit.back) / 2;
-    const paint = new THREE.MeshStandardMaterial({ color: st.paint, metalness: 0.4, roughness: 0.32 });
-    const body = new THREE.Mesh(a.body, paint);
-    body.position.set(bodyX, ground, 0);
-    body.castShadow = true;
-    this.root.add(body);
+    const mats: Record<string, () => THREE.Material> = {
+      paint: () => paintMaterial(st, false),
+      glass: () => paintMaterial(st, true),
+      trim: () => new THREE.MeshStandardMaterial({ color: 0x14161b, metalness: 0.2, roughness: 0.7 }),
+      accent: () => new THREE.MeshStandardMaterial({ color: st.accent, metalness: 0.3, roughness: 0.4 }),
+      metal: () => new THREE.MeshStandardMaterial({ color: 0x8d949e, metalness: 0.9, roughness: 0.35 }),
+      head: () => new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xeaf4ff, emissiveIntensity: 1.6 }),
+      tail: () => new THREE.MeshStandardMaterial({ color: 0xff2a2a, emissive: 0xff1a1a, emissiveIntensity: 1.4 }),
+    };
+    for (const [part, geo] of a.body) {
+      const mesh = new THREE.Mesh(geo, (mats[part] ?? mats.paint)());
+      mesh.position.set(bodyX, ground, 0);
+      mesh.castShadow = part === 'paint' || part === 'glass';
+      this.root.add(mesh);
+    }
     this.body.visible = false;
     for (const h of this.wheelHolders) h.visible = false;
-    const tireMat = new THREE.MeshStandardMaterial({ color: 0x15161a, roughness: 0.92 });
-    const rimMat = new THREE.MeshStandardMaterial({ color: st.rim, metalness: 0.75, roughness: 0.3 });
+    const wheelMat = wheelMaterial(st, a.wheelRadius);
     const k = fit.wheelRadius / a.wheelRadius;              // ~1: wheels keep their designed size
     for (const ax of [fit.front, fit.back]) {
       for (const side of [1, -1]) {
@@ -336,7 +376,7 @@ export class CarModel {
         g.position.set(bodyX + ax, ground + fit.wheelRadius, side * fit.wheelZ);
         const spin = new THREE.Group(); g.add(spin);
         spin.scale.set(k, k, k * side);                     // mirror the left side so its rim faces out
-        spin.add(new THREE.Mesh(a.tire, tireMat), new THREE.Mesh(a.rim, rimMat));
+        spin.add(new THREE.Mesh(a.wheel, wheelMat));
         spin.traverse((n) => { (n as THREE.Mesh).castShadow = true; });
         this.root.add(g);
         this.modelWheels.push(spin);
@@ -374,6 +414,8 @@ export class CarModel {
     const k = Math.max(0.25, 1 - pos.y / 900); this.shadow.scale.setScalar(k);
     (this.shadow.material as THREE.MeshBasicMaterial).opacity = 0.35 * k;
   }
+
+  hideShadow() { this.shadow.visible = false; }
 
   dispose() {
     this.disposed = true;
@@ -448,7 +490,11 @@ export class World {
   private styleKeys = new Map<number, string>();
   private models: (id: number) => string | null;
   private gltfCache = new Map<string, Promise<THREE.Object3D>>();
-  private piecesGroup = new THREE.Group();
+  readonly map: MapView;
+  private showBall = true;
+  private ghost: CarModel | null = null;
+  private focus = new THREE.Vector3();
+  private stadium!: THREE.Group;
   private ballRadius: number;
 
   constructor(canvas: HTMLCanvasElement, arenaTris: Float32Array, pads: PadInfo[], ballRadius: number,
@@ -465,18 +511,29 @@ export class World {
     const s = this.scene;
     s.background = new THREE.Color(0x0b1220);
     s.fog = new THREE.Fog(0x0b1220, 9000, 20000);
-    s.add(new THREE.HemisphereLight(0xcfe3ff, 0x1d3b24, 1.6));
+    const hemi = new THREE.HemisphereLight(0xcfe3ff, 0x1d3b24, 1.6); s.add(hemi);
     const sun = new THREE.DirectionalLight(0xffffff, 1.8); sun.position.set(2000, 6000, -1500); s.add(sun);
-    s.add(makeArena(arenaTris));
+    this.map = new MapView(s, hemi, sun);
+    applyEnvironment(this.renderer, s, 0.45);
+    this.stadium = makeArena(arenaTris); s.add(this.stadium);
     this.pads = new Pads(pads); s.add(this.pads.group);
     this.ball = makeBall(ballRadius); s.add(this.ball.mesh); s.add(this.ball.shadow);
-    s.add(this.piecesGroup);
     this.predLine = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineDashedMaterial({ color: 0xffffff, dashSize: 60, gapSize: 40, transparent: true, opacity: 0.7 }));
     this.predLine.frustumCulled = false;
     s.add(this.predLine);
   }
 
   resize(w: number, h: number) { this.renderer.setSize(w, h, false); }
+
+  // Slow machine? Lower the render resolution step by step (and raise it again if there's headroom)
+  private slow = 0; private frames = 0; private scale = 1;
+  adapt(dt: number) {
+    if (dt <= 0 || document.hidden) return;
+    this.slow += dt; if (++this.frames < 90) return;
+    const fps = this.frames / this.slow; this.slow = this.frames = 0;
+    const next = fps < 45 ? Math.max(0.5, this.scale - 0.15) : fps > 58 ? Math.min(1, this.scale + 0.05) : this.scale;
+    if (next !== this.scale) { this.scale = next; this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2) * next); }
+  }
 
   setBallRadius(r: number) {
     if (Math.abs(r - this.ballRadius) < 1e-3) return;
@@ -486,19 +543,25 @@ export class World {
     this.scene.add(this.ball.mesh, this.ball.shadow);
   }
 
-  /** Arena-builder pieces: the exact collision triangles, drawn solid with outlines. */
-  setPieces(list: Float32Array[]) {
-    for (const c of [...this.piecesGroup.children]) { this.piecesGroup.remove(c); ((c as THREE.Mesh).geometry as THREE.BufferGeometry)?.dispose(); }
-    const mat = new THREE.MeshStandardMaterial({ color: 0xd9dfe8, roughness: 0.55, metalness: 0.1, side: THREE.DoubleSide });
-    const edge = new THREE.LineBasicMaterial({ color: 0x2f7cf6 });
-    for (const tris of list) {
-      const pos = new Float32Array(tris.length);
-      for (let i = 0; i < tris.length; i += 3) toThree(tris[i], tris[i + 1], tris[i + 2], v3).toArray(pos, i);
-      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.computeVertexNormals();
-      const m = new THREE.Mesh(g, mat); m.castShadow = true; m.receiveShadow = true;
-      this.piecesGroup.add(m, new THREE.LineSegments(new THREE.EdgesGeometry(g, 25), edge));
-    }
+  /** Swap in a map (stadium or open world, pieces and zones). `editing` draws zones as editable boxes. */
+  setMap(pieces: Piece[], zones: Zone[], map: MapInfo, editing = false) {
+    this.map.set(pieces, zones, map, editing);
+    this.stadium.visible = this.pads.group.visible = map.base === 'arena';
+    this.ball.mesh.visible = this.showBall = map.ball;
   }
+
+  /** See-through car that follows the best run. */
+  setGhost(pose: { pos: number[]; quat: number[] } | null, hb: HitboxInfo, st: ResolvedStyle) {
+    if (!pose) { if (this.ghost) this.ghost.root.visible = false; return; }
+    if (!this.ghost) this.ghost = new CarModel(hb, { ...st, paint: '#ffffff' }, this.scene);
+    this.ghost.update(new THREE.Vector3(...pose.pos), new THREE.Quaternion(...pose.quat), 0, false, false, 0, 0);
+    this.ghost.hideShadow();
+    this.ghost.root.traverse((n) => {
+      const m = (n as THREE.Mesh).material as THREE.Material | undefined;
+      if (m && !m.userData.ghosted) { m.userData.ghosted = true; m.transparent = true; m.opacity = 0.28; m.depthWrite = false; } n.castShadow = false;
+    });
+  }
+  clearGhost() { this.ghost?.dispose(); this.ghost = null; }
 
   private loadModel(url: string): Promise<THREE.Object3D> {
     let p = this.gltfCache.get(url);
@@ -523,6 +586,8 @@ export class World {
 
   /** Draw an interpolated frame between two sim states (alpha 0..1). */
   draw(prev: SimState, cur: SimState, alpha: number, boosting: Map<number, boolean>, dt: number, t: number) {
+    const flat = !this.map.shadows; // blob shadows only make sense on the flat stadium floor
+    this.ball.shadow.visible = flat && this.showBall;
     // Ball
     const bp = lerpPos(prev.ball, cur.ball, alpha);
     this.ball.mesh.position.copy(bp);
@@ -556,6 +621,7 @@ export class World {
       const qa = bodyQuat(p.body, new THREE.Quaternion()), qb = bodyQuat(c.body, new THREE.Quaternion());
       const fv = c.body.rot[0] * c.body.vel[0] + c.body.rot[1] * c.body.vel[1] + c.body.rot[2] * c.body.vel[2];
       model.update(pos, qa.slerp(qb, alpha), fv, boosting.get(c.id) ?? false, c.isDemoed, dt, t);
+      if (!flat) model.hideShadow();
     }
     for (const [id, model] of this.cars) if (!seen.has(id)) { model.dispose(); this.cars.delete(id); this.styleKeys.delete(id); }
     this.pads.update(cur.padActive, t);

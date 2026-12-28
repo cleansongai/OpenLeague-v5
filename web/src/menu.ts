@@ -2,13 +2,14 @@
 // game-mode scripts, .olmod files), Camera and Controls.
 import * as THREE from 'three';
 import type { OpenLeagueSim, HitboxInfo } from '../sim/openleague-sim.ts';
-import { CarModel, resolveStyle } from './render.ts';
+import { CarModel, resolveStyle, applyEnvironment } from './render.ts';
 import { DEFAULT_CAMERA } from './camera.ts';
 import { DEFAULT_KEYS, type Controls } from './input.ts';
 import { BODIES, SHADES, ACCENTS, RIMS, FLAMES, DECALS, ACTIONS, hitboxOf, keyLabel, DEFAULT_CREATIVE,
   type Settings, type CarStyle } from './settings.ts';
 import { DIFFICULTIES } from './bots.ts';
-import { PIECE_KINDS, pieceTriangles, clampPiece, type Piece, type PieceKind } from './pieces.ts';
+import { BUILT_IN_MAPS } from './maps.ts';
+import { addAsset, assetBytes } from './assets.ts';
 import { PHYSICS_PRESETS, PHYSICS_LIMITS, exportMod, importMod, modToText, modFromText, sanitizeCar } from './mod.ts';
 import { EXAMPLE_SCRIPTS } from './script.ts';
 
@@ -25,10 +26,9 @@ const PHYS_SLIDERS: [string, string, number][] = [
 export class Menu {
   open = false;
   private tab = 'play';
-  private sub = 'physics';
+  private sub = 'arena';
   private preview: Preview | null = null;
-  private selPiece = -1;
-  private addKind: PieceKind = 'ramp';
+  onEdit: () => void = () => {};
   private modStatus = '';
   private exported: Uint8Array | null = null;
   private scriptTimer = 0;
@@ -64,7 +64,6 @@ export class Menu {
       const useCustom = this.tab === 'creative' && c.enabled;
       this.preview = new Preview(cv, useCustom ? this.customHitbox() : this.sim.hitbox(hitboxOf(this.s.car.body)), this.s.car, useCustom ? c.model : null);
     }
-    if (this.tab === 'creative' && this.sub === 'arena') this.bindArenaEditor();
   }
 
   private customHitbox(): HitboxInfo {
@@ -129,7 +128,7 @@ export class Menu {
       <p class="hint">Click a key, then press the new one (Esc cancels). Controllers use the standard layout. <button data-keyreset>Reset keys</button></p>`;
     }
     // creative
-    const subs = [['physics', 'Physics'], ['car', 'Car builder'], ['arena', 'Arena'], ['script', 'Mode script'], ['mod', 'Mod file']];
+    const subs = [['arena', 'Maps'], ['physics', 'Physics'], ['car', 'Car builder'], ['script', 'Mode script'], ['mod', 'Mod file']];
     return `<nav class="subnav">${subs.map(([id, n]) => `<button data-sub="${id}" class="${this.sub === id ? 'on' : ''}">${n}</button>`).join('')}</nav>
       <div class="sub">${this.creativeBody()}</div>`;
   }
@@ -166,32 +165,27 @@ export class Menu {
         </div></div>`;
     }
     if (this.sub === 'arena') {
-      const p = cr.pieces[this.selPiece];
-      const sl = (k: keyof Piece, label: string, min: number, max: number, step: number) =>
-        `<label class="slider"><span>${label}</span><input type="range" id="pc-${k}" data-piece="${k}" min="${min}" max="${max}" step="${step}" value="${p![k]}"><output>${p![k]}</output></label>`;
-      return `<div class="arena-ed">
-        <svg id="field" viewBox="-4400 -6200 8800 12400" role="img" aria-label="Top-down arena editor"></svg>
-        <div class="opts">
-          <h3>Add a piece</h3><div class="chips">${PIECE_KINDS.map((k) => `<button data-addpiece="${k.kind}">${k.name}</button>`).join('')}</div>
-          <p class="hint">Pieces drop at the centre spot. Drag them on the map; click one to edit it. Ramps rise towards the arrow.</p>
-          ${p ? `<h3>Selected: ${esc(PIECE_KINDS.find((k) => k.kind === p.kind)!.name)}</h3>
-            <div class="sliders">${sl('rot', 'Rotation', 0, 359, 1)}${sl('w', 'Width', 50, 3000, 10)}${sl('l', 'Length', 50, 3000, 10)}${sl('h', 'Height', 20, 1900, 10)}</div>
-            <div class="chips"><button data-delpiece>Delete piece</button><button data-duppiece>Duplicate</button></div>` : ''}
-          <p class="hint">${cr.pieces.length} piece${cr.pieces.length === 1 ? '' : 's'}. ${cr.pieces.length ? '<button data-clearpieces>Clear all</button>' : ''}</p>
-        </div></div>`;
+      const n = cr.pieces.length, z = cr.zones.length;
+      return `<div class="cols"><div><h3>Map editor</h3>
+          <p class="hint">Build inside the game: fly around, drop in shapes or whole Blender files, and press Tab to drive on it straight away.</p>
+          <div class="chips"><button data-editmap class="on">Open the editor (Tab)</button>${n || z ? '<button data-clearpieces>Start over</button>' : ''}</div>
+          <p class="hint">Now loaded: ${esc(cr.name)}, ${cr.map.base === 'open' ? 'open world' : 'stadium'}, ${n} piece${n === 1 ? '' : 's'}, ${z} zone${z === 1 ? '' : 's'}.</p></div>
+        <div><h3>Ready-made maps</h3><div class="maplist">${BUILT_IN_MAPS.map((m, i) => `<button data-loadmap="${i}"><b>${esc(m.name)}</b><span>${esc(m.blurb)}</span></button>`).join('')}</div>
+          <p class="hint">These use the same pieces you get. Load one and open the editor to see how it's built.</p></div></div>`;
     }
     if (this.sub === 'script') {
       return `<h3>Examples</h3><div class="chips">${EXAMPLE_SCRIPTS.map((e, i) => `<button data-example="${i}">${esc(e.name)}</button>`).join('')}</div>
         <textarea id="script" spellcheck="false" aria-label="Lua game-mode script" placeholder="-- Lua 5.3. Hooks: on_start(), on_tick(tick), on_goal(team)">${esc(cr.script)}</textarea>
         <label class="toggle"><input type="checkbox" id="script-on" data-scripton ${cr.scriptOn ? 'checked' : ''}><span>Run this script</span></label>
         <p class="hint">API: <code>ol.ball()</code>, <code>ol.cars()</code>, <code>ol.set_ball(x,y,z,vx,vy,vz)</code>, <code>ol.set_boost(id, n)</code>,
-        <code>ol.message(text)</code>, <code>ol.add_score(team, n)</code>, <code>ol.reset()</code>, <code>ol.tick()</code>. Scripts run sandboxed
+        <code>ol.message(text)</code>, <code>ol.add_score(team, n)</code>, <code>ol.reset()</code>, <code>ol.tick()</code>,
+        <code>ol.set_car(id, x,y,z, vx,vy,vz)</code>, <code>ol.respawn(id)</code>. <code>on_enter(zone, car_id)</code> runs when a car enters a trigger or gate. Scripts run sandboxed
         (no files, network or OS access) with a time budget each tick. Rewind is off while a script runs.</p>`;
     }
     // mod file
     return `<label class="field"><span>Mod name</span><input id="mod-name" data-modname value="${esc(cr.name)}" maxlength="60"></label>
       <p class="hint">An .olmod holds this physics, arena, custom car and mode script. Contents: ${[
-        Object.keys(cr.physics).length ? 'physics' : '', cr.pieces.length ? `${cr.pieces.length} arena pieces` : '', cr.car.enabled ? 'custom car' : '', cr.script.trim() ? 'mode script' : '',
+        Object.keys(cr.physics).length ? 'physics' : '', cr.pieces.length || cr.zones.length ? `map (${cr.pieces.length} pieces, ${cr.zones.length} zones${cr.assets.length ? `, ${cr.assets.length} 3D files` : ''})` : '', cr.car.enabled ? 'custom car' : '', cr.script.trim() ? 'mode script' : '',
       ].filter(Boolean).join(', ') || 'nothing yet'}.</p>
       <div class="chips"><button data-export>Export .olmod</button><button data-copymod>Copy as text</button>
         <label class="filebtn">Import .olmod<input type="file" id="mod-file" accept=".olmod,application/zip"></label><button data-resetcreative>Reset creative</button></div>
@@ -199,58 +193,6 @@ export class Menu {
       <div class="chips"><button data-pastemod>Import pasted text</button></div>
       <p class="hint" id="mod-status" role="status">${esc(this.modStatus)}</p>
       <p class="hint">Mods can't contain programs, and anything matching your own extracted game files is refused.</p>`;
-  }
-
-  // ---------------- arena editor ----------------
-  private bindArenaEditor() {
-    const svg = this.root.querySelector('#field') as SVGSVGElement;
-    const draw = () => {
-      const ns = 'http://www.w3.org/2000/svg';
-      const W = 4096, Y = 5120, C = 8064;
-      const outline = [[W, -(C - W)], [W, C - W], [C - Y, Y], [-(C - Y), Y], [-W, C - W], [-W, -(C - W)], [-(C - Y), -Y], [C - Y, -Y]];
-      // SVG y grows downward; draw blue (-y) at the bottom like a broadcast view: use -y
-      const pt = (x: number, y: number) => `${x},${-y}`;
-      let h = `<polygon points="${outline.map(([x, y]) => pt(x, y)).join(' ')}" class="pitch"/>
-        <rect x="-893" y="${-5990}" width="1786" height="870" class="goal orange"/><rect x="-893" y="5120" width="1786" height="870" class="goal blue"/>
-        <line x1="-4096" y1="0" x2="4096" y2="0" class="line"/><circle cx="0" cy="0" r="1000" class="line"/>`;
-      this.s.creative.pieces.forEach((p, i) => {
-        const tris = pieceTriangles(p);
-        // footprint: convex hull-ish = rotated rectangle / circle
-        const r = (p.rot * Math.PI) / 180, cs = Math.cos(r), sn = Math.sin(r);
-        const corner = (x: number, y: number) => pt(p.x + x * cs - y * sn, p.y + x * sn + y * cs);
-        const cls = `piece${i === this.selPiece ? ' sel' : ''}`;
-        if (p.kind === 'pillar') h += `<circle data-pi="${i}" cx="${p.x}" cy="${-p.y}" r="${Math.min(p.w, p.l) / 2}" class="${cls}"/>`;
-        else h += `<polygon data-pi="${i}" points="${[[-p.w / 2, -p.l / 2], [p.w / 2, -p.l / 2], [p.w / 2, p.l / 2], [-p.w / 2, p.l / 2]].map(([x, y]) => corner(x, y)).join(' ')}" class="${cls}"/>`;
-        if (p.kind === 'ramp' || p.kind === 'kicker') h += `<polyline points="${corner(0, -p.l * 0.3)} ${corner(0, p.l * 0.3)} ${corner(-p.w * 0.15, p.l * 0.12)} ${corner(0, p.l * 0.3)} ${corner(p.w * 0.15, p.l * 0.12)}" class="arrow"/>`;
-        void tris; void ns;
-      });
-      svg.innerHTML = h;
-    };
-    draw();
-    let drag: { i: number; dx: number; dy: number; moved: boolean } | null = null;
-    const toField = (e: PointerEvent) => {
-      const p = svg.createSVGPoint(); p.x = e.clientX; p.y = e.clientY;
-      const q = p.matrixTransform(svg.getScreenCTM()!.inverse());
-      return { x: q.x, y: -q.y };
-    };
-    svg.addEventListener('pointerdown', (e) => {
-      const t = (e.target as Element).closest('[data-pi]');
-      if (!t) { this.selPiece = -1; this.render(); return; }
-      const i = Number(t.getAttribute('data-pi')), f = toField(e), p = this.s.creative.pieces[i];
-      drag = { i, dx: f.x - p.x, dy: f.y - p.y, moved: false };
-      svg.setPointerCapture(e.pointerId);
-      if (this.selPiece !== i) { this.selPiece = i; draw(); }
-    });
-    svg.addEventListener('pointermove', (e) => {
-      if (!drag) return;
-      const f = toField(e), list = this.s.creative.pieces;
-      list[drag.i] = clampPiece({ ...list[drag.i], x: Math.round((f.x - drag.dx) / 10) * 10, y: Math.round((f.y - drag.dy) / 10) * 10 });
-      drag.moved = true; draw();
-    });
-    svg.addEventListener('pointerup', () => {
-      if (drag?.moved) this.onChange('arena');
-      drag = null; this.render();
-    });
   }
 
   // ---------------- events ----------------
@@ -282,14 +224,13 @@ export class Menu {
     if (d.preset) { cr.physics = { ...PHYSICS_PRESETS[Number(d.preset)].physics }; this.onChange('physics'); this.render(); return; }
     if ('physreset' in d) { cr.physics = {}; this.onChange('physics'); this.render(); return; }
     if ('clearmodel' in d) { cr.car = { ...cr.car, model: null, modelName: '' }; this.onChange('creative-car'); this.render(); return; }
-    if (d.addpiece) {
-      const k = PIECE_KINDS.find((x) => x.kind === d.addpiece)!;
-      cr.pieces.push(clampPiece({ kind: k.kind, x: 0, y: -1500 + (cr.pieces.length % 5) * 600, rot: 0, w: k.w, l: k.l, h: k.h }));
-      this.selPiece = cr.pieces.length - 1; this.onChange('arena'); this.render(); return;
+    if ('editmap' in d) { this.onEdit(); return; }
+    if ('clearpieces' in d) { Object.assign(cr, { pieces: [], zones: [], assets: [], map: { ...DEFAULT_CREATIVE.map } }); this.onChange('mod'); this.render(); return; }
+    if (d.loadmap) {
+      const m = structuredClone(BUILT_IN_MAPS[Number(d.loadmap)]);
+      Object.assign(cr, { name: m.name, map: m.map, pieces: m.pieces, zones: m.zones, assets: [], script: m.script, scriptOn: !!m.script }); s.mode = 'freeplay';
+      this.onChange('mod'); this.toggle(false); return;
     }
-    if ('delpiece' in d && this.selPiece >= 0) { cr.pieces.splice(this.selPiece, 1); this.selPiece = -1; this.onChange('arena'); this.render(); return; }
-    if ('duppiece' in d && this.selPiece >= 0) { const p = cr.pieces[this.selPiece]; cr.pieces.push(clampPiece({ ...p, x: p.x + 400 })); this.selPiece = cr.pieces.length - 1; this.onChange('arena'); this.render(); return; }
-    if ('clearpieces' in d) { cr.pieces = []; this.selPiece = -1; this.onChange('arena'); this.render(); return; }
     if (d.example) { cr.script = EXAMPLE_SCRIPTS[Number(d.example)].code; cr.name = EXAMPLE_SCRIPTS[Number(d.example)].name; this.onChange('script'); this.render(); return; }
     if ('export' in d || 'copymod' in d) { this.doExport('copymod' in d); return; }
     if ('pastemod' in d) {
@@ -312,10 +253,6 @@ export class Menu {
     const out = t.nextElementSibling as HTMLOutputElement | null;
     if (out?.tagName === 'OUTPUT') out.textContent = String(+Number(t.value).toFixed(2));
     if (d.cam) { (this.s.camera as unknown as Record<string, number>)[d.cam] = Number(t.value); this.onChange('camera'); }
-    if (d.piece && this.selPiece >= 0) {
-      const p = cr.pieces[this.selPiece];
-      cr.pieces[this.selPiece] = clampPiece({ ...p, [d.piece]: Number(t.value) });
-    }
     if (t.id === 'script') {
       cr.script = t.value.slice(0, 100_000);
       clearTimeout(this.scriptTimer);
@@ -330,7 +267,6 @@ export class Menu {
     if (d.game) { (this.s as unknown as Record<string, boolean>)[d.game] = t.checked; this.onChange('game'); }
     if (d.phys) { (cr.physics as Record<string, number>)[d.phys] = Number(t.value); this.onChange('physics'); this.render(); }
     if (d.physflag) { (cr.physics as Record<string, boolean>)[d.physflag] = t.checked; this.onChange('physics'); }
-    if (d.piece) { this.onChange('arena'); this.render(); }
     if (d.carflag) { cr.car = { ...cr.car, enabled: t.checked }; this.onChange('creative-car'); this.render(); }
     if (d.carp) {
       const v = Number(t.value), c = { ...cr.car, size: [...cr.car.size] as [number, number, number] };
@@ -352,7 +288,7 @@ export class Menu {
 
   private async doExport(asText: boolean) {
     try {
-      const bytes = await exportMod(this.s.creative);
+      const bytes = await exportMod(this.s.creative, 'player', { bytes: assetBytes, add: addAsset });
       this.exported = bytes;
       if (asText) {
         await navigator.clipboard.writeText(modToText(bytes));
@@ -371,7 +307,7 @@ export class Menu {
 
   private async doImport(get: () => Uint8Array | Promise<Uint8Array>) {
     try {
-      const c = await importMod(await get());
+      const c = await importMod(await get(), { bytes: assetBytes, add: addAsset });
       this.s.creative = c;
       this.modStatus = `Loaded "${c.name}"`;
       this.onChange('mod');
@@ -398,7 +334,8 @@ class Preview {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.scene.add(new THREE.HemisphereLight(0xdde9ff, 0x223322, 1.8));
+    applyEnvironment(this.renderer, this.scene, 0.6);
+    this.scene.add(new THREE.HemisphereLight(0xdde9ff, 0x223322, 1.2));
     const key = new THREE.DirectionalLight(0xffffff, 2); key.position.set(300, 500, 200); this.scene.add(key);
     const floor = new THREE.Mesh(new THREE.CircleGeometry(200, 48), new THREE.MeshStandardMaterial({ color: 0x1b3a2a, roughness: 0.9 }));
     floor.rotation.x = -Math.PI / 2; this.scene.add(floor);

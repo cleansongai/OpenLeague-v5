@@ -1,0 +1,41 @@
+# Making maps
+
+Press **Tab** in Freeplay to open the editor, and **Tab** again to drive on what you just built. There is no build,
+cook or load step, and collision is made for you. **T** drops the car where you're looking.
+
+| | |
+|---|---|
+| Look / fly | hold right mouse, W A S D, Q E down and up, Shift faster, wheel forward |
+| Select | click (click again for what's behind), Esc to clear |
+| Move, rotate, scale | G, R, S, then drag the handles |
+| Duplicate, delete, focus | Shift+D, X, F |
+| Undo, redo | Ctrl+Z, Ctrl+Y |
+
+## Bringing in a Blender scene
+Export **glTF Binary (.glb)** and drop it on the window. 1 metre = 100 uu, the scene keeps its position, and
+materials and textures come along. `.fbx` (cm), `.obj` (m) and `.stl` (uu) also work. Up to 40 MB and 150,000
+collision triangles per file.
+
+Object names say what a thing is for:
+
+| Name | Meaning |
+|---|---|
+| `UCX_anything`, `anything_col` | Collision only, invisible. If a file has any of these, only they collide. |
+| `anything_nocol`, `anything_ghost` | Visible, no collision |
+| `OL_start`, `OL_checkpoint_1`, `OL_finish`, `OL_boost`, `OL_launch`, `OL_teleport`, `OL_kill`, `OL_goal`, `OL_trigger_door` | Gameplay zone. A box mesh sets its size; its +X axis is the facing direction. |
+
+## Moving pieces
+"Make it move" sends a piece back and forth and/or spins it. Cars ride on moving pieces and get hit by them, and it
+all stays deterministic. At most 64 per map, 50,000 triangles each.
+
+## Courses
+Add a Start, numbered Checkpoints and a Finish. The clock starts when the car moves, R returns to the last checkpoint,
+T restarts, and your best run comes back as a ghost. Boost is always limited on timed courses. Changing the map starts
+a new record.
+
+## Scripting
+A trigger zone calls `on_enter(zone_name, car_id)` in the mode script (Lua). See `docs/mod-format.md`.
+
+## Limits today
+One car (or bots in the stadium) only: no online play yet. Rewind is off on maps with zones. Boost pads built into the
+stadium can't be moved; use Open world, or add Boost zones.

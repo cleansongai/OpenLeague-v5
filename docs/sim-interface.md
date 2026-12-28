@@ -27,3 +27,9 @@ Determinism is tested natively and in WebAssembly, and the two builds are bit-id
 
 ## Physics presets
 Every constant both backends support (gravity, boost acceleration, max speeds, jump impulses, flip torques, ball radius and mass, restitution, hitbox dimensions and so on) is set through `ol_config` / `ol_car_config` from a preset file. The default preset matches the reference values; mods override individual fields.
+
+## Open worlds and moving pieces
+`OL_MODE_VOID` has no stadium: the static meshes are the world. The broadphase grid sizes itself to the map (up to
+20,000 uu from the origin). `ol_add_mover` adds a piece whose pose is a pure function of the tick, so snapshots store
+only its definition and rollback stays exact. Wrap many edits in `ol_begin_edit` / `ol_end_edit` to rebuild once.
+RocketSim changes for this are in `patches/0006-moving-arena-pieces.patch`; stadium physics are unchanged (golden hash).

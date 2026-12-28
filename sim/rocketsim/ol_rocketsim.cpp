@@ -22,11 +22,17 @@ struct OwnedShape {
     btTriangleMesh* mesh; btBvhTriangleMeshShape* shape; btTriangleInfoMap* info;
 };
 
+// A moving arena piece: triangles around its origin plus a motion that depends only on the tick.
+struct Mover { std::vector<float> tris; ol_motion motion{}; };
+
 struct ol_sim {
     Arena* arena = nullptr;
     ol_config cfg{};
     std::deque<ol_event> events;
     std::vector<std::vector<float>> pieces;   // extra static meshes (triangle soup, uu)
+    std::vector<Mover> movers;                // moving pieces
+    std::vector<btRigidBody*> moverBodies;    // their bodies in the current arena (owned by the arena)
+    bool batching = false, dirty = false;     // ol_begin_edit / ol_end_edit
     std::vector<OwnedShape> owned;            // shapes of the current arena's pieces
     float maxAABB = 0;                        // broadphase cell size floor for big custom cars (uu)
 };
@@ -113,8 +119,81 @@ OwnedShape AddPiece(Arena* a, const std::vector<float>& tris) {
     btGenerateInternalEdgeInfo(shape, info);
     shape->setTriangleInfoMap(info);
     a->_worldCollisionBvhShapes.push_back(shape);
-    a->_AddStaticCollisionShape(shape, btVector3(0, 0, 0));
+    btRigidBody* rb = a->_AddStaticCollisionShape(shape, btVector3(0, 0, 0));
+    if (a->gameMode == GameMode::THE_VOID) { // no stadium here, so the pieces are the arena surface
+        rb->setRestitution(RLConst::ARENA_COLLISION_BASE_RESTITUTION);
+        rb->setFriction(RLConst::ARENA_COLLISION_BASE_FRICTION);
+        rb->setRollingFriction(0.f);
+    }
     return OwnedShape{mesh, shape, info};
+}
+
+// ---- Moving pieces ----
+constexpr float TWO_PI = 6.28318530717958647692f;
+
+float SpinAngle(const ol_motion& m, uint64_t tick) {
+    if (!m.spin_period) return 0;
+    uint32_t p = (uint32_t)std::abs(m.spin_period);
+    float a = TWO_PI * ((float)(tick % p) / (float)p);
+    return m.spin_period < 0 ? -a : a;
+}
+btTransform MoverPose(const ol_motion& m, uint64_t tick) {
+    float s = 0;
+    if (m.travel_period) s = 0.5f - 0.5f * cosf(TWO_PI * ((float)((tick + m.travel_phase) % m.travel_period) / (float)m.travel_period));
+    btVector3 pos = btVector3(m.origin[0] + m.travel[0] * s, m.origin[1] + m.travel[1] * s, m.origin[2] + m.travel[2] * s) * UU_TO_BT;
+    // Rodrigues' rotation about the (unit) world axis
+    float ang = SpinAngle(m, tick), c = cosf(ang), n = sinf(ang), k = 1 - c;
+    float x = m.axis[0], y = m.axis[1], z = m.axis[2];
+    return btTransform(btMatrix3x3(c + x * x * k, x * y * k - z * n, x * z * k + y * n,
+                                   y * x * k + z * n, c + y * y * k, y * z * k - x * n,
+                                   z * x * k - y * n, z * y * k + x * n, c + z * z * k), pos);
+}
+
+btRigidBody* AddMover(Arena* a, const Mover& m, std::vector<OwnedShape>& owned) {
+    owned.push_back(AddPiece(a, m.tris));
+    btRigidBody* rb = a->_worldCollisionRBs.back();
+    rb->setRestitution(RLConst::ARENA_COLLISION_BASE_RESTITUTION);
+    rb->setFriction(RLConst::ARENA_COLLISION_BASE_FRICTION);
+    rb->setCollisionFlags(rb->getCollisionFlags() | btCollisionObject::CF_KINEMATIC_OBJECT);
+    // Register the whole swept volume with the broadphase once; the narrowphase uses the exact pose
+    float r2 = 0;
+    btVector3 mn(1e9f, 1e9f, 1e9f), mx(-1e9f, -1e9f, -1e9f);
+    for (size_t i = 0; i + 2 < m.tris.size(); i += 3) {
+        btVector3 v(m.tris[i], m.tris[i + 1], m.tris[i + 2]);
+        r2 = std::max(r2, v.length2()); mn.setMin(v); mx.setMax(v);
+    }
+    if (m.motion.spin_period) { float r = sqrtf(r2); mn.setValue(-r, -r, -r); mx.setValue(r, r, r); }
+    btVector3 o(m.motion.origin[0], m.motion.origin[1], m.motion.origin[2]), t(m.motion.travel[0], m.motion.travel[1], m.motion.travel[2]);
+    btVector3 lo = o, hi = o + t; lo.setMin(o + t); hi.setMax(o);
+    btVector3 pad(20, 20, 20);
+    a->_bulletWorldParams.broadphase->setAabb(rb->getBroadphaseProxy(), (lo + mn - pad) * UU_TO_BT, (hi + mx + pad) * UU_TO_BT, nullptr);
+    return rb;
+}
+
+// Pose and velocity for the coming tick. A pure function of the tick, so snapshots don't store any of it.
+void PoseMovers(ol_sim* s) {
+    uint64_t t = s->arena->tickCount;
+    for (size_t i = 0; i < s->movers.size(); i++) {
+        const ol_motion& m = s->movers[i].motion;
+        btRigidBody* rb = s->moverBodies[i];
+        btTransform now = MoverPose(m, t), next = MoverPose(m, t + 1);
+        rb->setWorldTransform(now);
+        rb->setInterpolationWorldTransform(now);
+        rb->m_linearVelocity = (next.getOrigin() - now.getOrigin()) * (float)OL_TICK_RATE;
+        float w = m.spin_period ? TWO_PI * (float)OL_TICK_RATE / (float)m.spin_period : 0.f;
+        rb->m_angularVelocity = btVector3(m.axis[0], m.axis[1], m.axis[2]) * w;
+
+        // RocketSim puts a perfectly still ball to sleep, and nothing collides with a sleeping ball.
+        // Nudge it (by 0.05 uu/s) while it lies in a moving piece's path.
+        btRigidBody& ball = s->arena->ball->_rigidBody;
+        if (ball.m_linearVelocity.length2() == 0 && ball.m_angularVelocity.length2() == 0) {
+            btVector3 lo, hi; s->arena->_bulletWorldParams.broadphase->getAabb(rb->getBroadphaseProxy(), lo, hi);
+            const btVector3& p = ball.getWorldTransform().getOrigin();
+            float r = s->cfg.ball_radius * UU_TO_BT;
+            if (p.x() > lo.x() - r && p.y() > lo.y() - r && p.z() > lo.z() - r && p.x() < hi.x() + r && p.y() < hi.y() + r && p.z() < hi.z() + r)
+                ball.m_linearVelocity = btVector3(0, 0, -0.001f);
+        }
+    }
 }
 
 void RegisterCallbacks(ol_sim* s) {
@@ -159,7 +238,7 @@ std::vector<Car*> CarsById(Arena* a) {
 // Bullet rigid-body and wheel state instead, which makes restore bit-exact (needed for rollback netcode
 // and replay scrubbing). Raw structs => only valid for the same build; use replays (inputs) for files.
 constexpr uint32_t SNAP_MAGIC = 0x4E534C4F; // "OLSN"
-constexpr uint32_t SNAP_VERSION = 5;
+constexpr uint32_t SNAP_VERSION = 6;
 
 struct Writer {
     std::vector<uint8_t> d;
@@ -213,14 +292,18 @@ template <typename T> void GetArray(Reader& r, btAlignedObjectArray<T>& a) {
     for (uint32_t i = 0; i < n; i++) a[(int)i] = r.get<T>();
 }
 
-// Ground objects under wheels are pointers; store them as tags. 0 = none, 1 = static world, 2 = ball, 3+id = car
-uint32_t GroundTag(Arena* a, const void* obj) {
+// Ground objects under wheels are pointers; store them as tags.
+// 0 = none, 1 = static world, 2 = ball, 3+id = car, MOVER_TAG+i = moving piece
+constexpr uint32_t MOVER_TAG = 0x80000000u;
+uint32_t GroundTag(Arena* a, const std::vector<btRigidBody*>& movers, const void* obj) {
     if (!obj) return 0;
+    for (size_t i = 0; i < movers.size(); i++) if (obj == movers[i]) return MOVER_TAG + (uint32_t)i;
     if (obj == &a->ball->_rigidBody) return 2;
     for (Car* c : a->GetCars()) if (obj == &c->_rigidBody) return 3 + c->id;
     return 1;
 }
-void* GroundPtr(Arena* a, uint32_t tag) {
+void* GroundPtr(Arena* a, const std::vector<btRigidBody*>& movers, uint32_t tag) {
+    if (tag >= MOVER_TAG) return tag - MOVER_TAG < movers.size() ? movers[tag - MOVER_TAG] : nullptr;
     if (tag == 0) return nullptr;
     if (tag == 1) return a->_worldCollisionRBs.empty() ? nullptr : a->_worldCollisionRBs[0];
     if (tag == 2) return &a->ball->_rigidBody;
@@ -233,21 +316,38 @@ void* GroundPtr(Arena* a, uint32_t tag) {
 namespace {
 // The one way an arena is built: mode, determinism settings, physics config, then arena pieces.
 // Cars are added afterwards by the caller. Rebuilding always gives the same world object order.
-Arena* BuildArena(const ol_config& cfg, const std::vector<std::vector<float>>& pieces, std::vector<OwnedShape>& owned, float carNeed) {
+Arena* BuildArena(const ol_config& cfg, const std::vector<std::vector<float>>& pieces, const std::vector<Mover>& movers,
+                  std::vector<btRigidBody*>& moverBodies, std::vector<OwnedShape>& owned, float carNeed) {
     ArenaConfig ac{};
     ac.maxAABBLen = CellSize(cfg, carNeed);
+    if (cfg.mode == OL_MODE_VOID) {
+        // Open world: size the broadphase grid to the map, with coarser cells on bigger maps
+        Vec lo(-5600, -6000, -3000), hi(5600, 6000, 4000);
+        auto grow = [&](float x, float y, float z) {
+            lo = Vec(std::min(lo.x, x - 3000), std::min(lo.y, y - 3000), std::min(lo.z, z - 3000));
+            hi = Vec(std::max(hi.x, x + 3000), std::max(hi.y, y + 3000), std::max(hi.z, z + 3000));
+        };
+        for (const auto& p : pieces) for (size_t i = 0; i + 2 < p.size(); i += 3) grow(p[i], p[i + 1], p[i + 2]);
+        for (const auto& m : movers) { const float* o = m.motion.origin; const float* t = m.motion.travel; grow(o[0], o[1], o[2]); grow(o[0] + t[0], o[1] + t[1], o[2] + t[2]); }
+        ac.minPos = lo; ac.maxPos = hi;
+        while (std::ceil((hi.x - lo.x) / ac.maxAABBLen) * std::ceil((hi.y - lo.y) / ac.maxAABBLen) * std::ceil((hi.z - lo.z) / ac.maxAABBLen) > 60000.f)
+            ac.maxAABBLen *= 1.25f;
+    }
     Arena* a = Arena::Create(ToGameMode(cfg.mode), ac, OL_TICK_RATE);
     MakeDeterministic(a);
     ol_sim tmp; tmp.arena = a; tmp.cfg = cfg;
     ApplyConfig(&tmp);
     tmp.arena = nullptr;
     for (const auto& p : pieces) owned.push_back(AddPiece(a, p));
+    moverBodies.clear();
+    for (const auto& m : movers) moverBodies.push_back(AddMover(a, m, owned));
     return a;
 }
 
 // Rebuild the arena in canonical order from an exact snapshot of the current state (used after
 // changing config or pieces, so live edits stay deterministic and rollback-safe).
 int Rebuild(ol_sim* s) {
+    if (s->batching) { s->dirty = true; return 0; }
     size_t n = ol_snapshot(s, nullptr, 0);
     std::vector<uint8_t> buf(n);
     ol_snapshot(s, buf.data(), n);
@@ -300,7 +400,7 @@ ol_sim* ol_create(const ol_config* cfg) {
     if (!g_initialized && ol_init() != 0) return nullptr;
     ol_sim* s = new ol_sim();
     if (cfg) s->cfg = *cfg; else ol_config_default(&s->cfg, OL_MODE_SOCCAR);
-    s->arena = BuildArena(s->cfg, s->pieces, s->owned, 0);
+    s->arena = BuildArena(s->cfg, s->pieces, s->movers, s->moverBodies, s->owned, 0);
     RegisterCallbacks(s);
     return s;
 }
@@ -331,7 +431,10 @@ int ol_set_input(ol_sim* s, uint32_t id, const ol_input* in) {
     return 0;
 }
 
-void ol_step(ol_sim* s, uint32_t ticks) { s->arena->Step((int)ticks); }
+void ol_step(ol_sim* s, uint32_t ticks) {
+    if (s->movers.empty()) { s->arena->Step((int)ticks); return; }
+    for (uint32_t i = 0; i < ticks; i++) { PoseMovers(s); s->arena->Step(1); }
+}
 
 void ol_reset_kickoff(ol_sim* s, int32_t seed) { s->arena->ResetToRandomKickoff(seed < 0 ? 0 : seed); }
 
@@ -397,6 +500,8 @@ size_t ol_snapshot(ol_sim* s, uint8_t* buf, size_t cap) {
     w.put(s->maxAABB);
     w.put((uint32_t)s->pieces.size());
     for (const auto& p : s->pieces) { w.put((uint32_t)p.size()); for (float f : p) w.put(f); }
+    w.put((uint32_t)s->movers.size());
+    for (const auto& m : s->movers) { w.put(m.motion); w.put((uint32_t)m.tris.size()); for (float v : m.tris) w.put(v); }
     w.put(a->tickCount); w.put(a->_lastCarID);
     auto cars = CarsById(a);
     w.put((uint32_t)cars.size());
@@ -409,7 +514,7 @@ size_t ol_snapshot(ol_sim* s, uint8_t* buf, size_t cap) {
         w.put((uint32_t)c->_bulletVehicle.m_wheelInfo.size());
         for (int i = 0; i < c->_bulletVehicle.m_wheelInfo.size(); i++) {
             btWheelInfoRL wheel = c->_bulletVehicle.m_wheelInfo[i];
-            uint32_t tag = GroundTag(a, wheel.m_raycastInfo.m_groundObject);
+            uint32_t tag = GroundTag(a, s->moverBodies, wheel.m_raycastInfo.m_groundObject);
             wheel.m_raycastInfo.m_groundObject = nullptr; wheel.m_clientInfo = nullptr;
             w.put(wheel); w.put(tag);
         }
@@ -441,6 +546,16 @@ int ol_restore(ol_sim* s, const uint8_t* buf, size_t len) {
         p.resize(nf);
         for (auto& f : p) f = r.get<float>();
     }
+    uint32_t nMovers = r.get<uint32_t>();
+    if (!r.ok || nMovers > OL_MAX_MOVERS) return -3;
+    std::vector<Mover> movers(nMovers);
+    for (auto& m : movers) {
+        m.motion = r.get<ol_motion>();
+        uint32_t nf = r.get<uint32_t>();
+        if (!r.ok || nf > (1u << 22)) return -3;
+        m.tris.resize(nf);
+        for (auto& v : m.tris) v = r.get<float>();
+    }
     uint64_t tick = r.get<uint64_t>();
     uint32_t lastCarID = r.get<uint32_t>();
     uint32_t nCars = r.get<uint32_t>();
@@ -448,7 +563,8 @@ int ol_restore(ol_sim* s, const uint8_t* buf, size_t len) {
 
     // Rebuild a fresh arena with the same config, pieces and cars (same IDs, added in ID order)
     std::vector<OwnedShape> owned;
-    Arena* a = BuildArena(cfg, pieces, owned, maxAABB);
+    std::vector<btRigidBody*> moverBodies;
+    Arena* a = BuildArena(cfg, pieces, movers, moverBodies, owned, maxAABB);
     auto fail = [&](int code) { delete a; FreeShapes(owned); return code; };
 
     struct PendingWheel { Car* car; int idx; uint32_t tag; };
@@ -493,7 +609,7 @@ int ol_restore(ol_sim* s, const uint8_t* buf, size_t len) {
     }
     a->_lastCarID = lastCarID;
     for (auto& pw : wheels) // resolve after all cars exist (a wheel can rest on another car)
-        pw.car->_bulletVehicle.m_wheelInfo[pw.idx].m_raycastInfo.m_groundObject = GroundPtr(a, pw.tag);
+        pw.car->_bulletVehicle.m_wheelInfo[pw.idx].m_raycastInfo.m_groundObject = GroundPtr(a, moverBodies, pw.tag);
 
     a->ball->_internalState = r.get<BallState>();
     a->ball->_velocityImpulseCache = r.get<Vec>();
@@ -509,6 +625,8 @@ int ol_restore(ol_sim* s, const uint8_t* buf, size_t len) {
     s->arena = a;
     s->owned = std::move(owned);
     s->pieces = std::move(pieces);
+    s->movers = std::move(movers);
+    s->moverBodies = std::move(moverBodies);
     s->cfg = cfg;
     s->maxAABB = maxAABB;
     s->events.clear();
@@ -606,9 +724,30 @@ int ol_add_static_mesh(ol_sim* s, const float* tris, uint32_t tri_count) {
     return Rebuild(s);
 }
 
+int ol_add_mover(ol_sim* s, const float* tris, uint32_t tri_count, const ol_motion* motion) {
+    if (tri_count == 0 || tri_count > 50000 || s->movers.size() >= OL_MAX_MOVERS) return -1;
+    for (uint32_t i = 0; i < tri_count * 9; i++) if (!std::isfinite(tris[i]) || std::fabs(tris[i]) > 20000) return -2;
+    ol_motion m = *motion;
+    for (int i = 0; i < 3; i++) if (!(std::fabs(m.origin[i]) <= 20000) || !(std::fabs(m.travel[i]) <= 20000) || !std::isfinite(m.axis[i])) return -2;
+    if ((m.travel_period && m.travel_period < 12) || (m.spin_period && std::abs((int64_t)m.spin_period) < 12) || m.travel_period > 1u << 20 || std::abs((int64_t)m.spin_period) > 1 << 20) return -2;
+    float len = sqrtf(m.axis[0] * m.axis[0] + m.axis[1] * m.axis[1] + m.axis[2] * m.axis[2]);
+    if (len < 1e-4f) { m.axis[0] = m.axis[1] = 0; m.axis[2] = 1; } else for (float& v : m.axis) v /= len;
+    if (m.travel_period) m.travel_phase %= m.travel_period; else m.travel_phase = 0;
+    s->movers.push_back(Mover{std::vector<float>(tris, tris + tri_count * 9), m});
+    return Rebuild(s);
+}
+
+void ol_begin_edit(ol_sim* s) { s->batching = true; }
+int ol_end_edit(ol_sim* s) {
+    s->batching = false;
+    if (!s->dirty) return 0;
+    s->dirty = false;
+    return Rebuild(s);
+}
+
 int ol_clear_static_meshes(ol_sim* s) {
-    if (s->pieces.empty()) return 0;
-    s->pieces.clear();
+    if (s->pieces.empty() && s->movers.empty()) return 0;
+    s->pieces.clear(); s->movers.clear();
     return Rebuild(s);
 }
 

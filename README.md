@@ -8,7 +8,8 @@ An open-source, browser-first rocket-car soccer sandbox with physics faithful en
 
 - **Fully playable out of the box** with original car and arena art. No game files needed.
 - **Physics** from a [RocketSim](https://github.com/ZealanL/RocketSim) fork today, with a native Rust sim core taking over once it matches. Both sit behind one [sim interface](docs/sim-interface.md).
-- **Creative mode:** car builder, arena builder, live physics panel and sandboxed scripted game modes, all saved as [`.olmod`](docs/mod-format.md) packages.
+- **Map editor in the game:** press Tab, drop in a Blender file, press Tab and drive on it. Moving pieces, checkpoints, launchers, teleports ([how to](docs/map-making.md)).
+- **Creative mode:** car builder, live physics panel and sandboxed scripted game modes, all saved as [`.olmod`](docs/mod-format.md) packages.
 - **Sharing:** export/import `.olmod` files now, with a free GitHub-backed mod directory later.
 - **Built-in bots** in the browser. Custom bots (ONNX, scripts, external programs) come with the desktop app.
 

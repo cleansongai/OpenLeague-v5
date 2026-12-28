@@ -7,10 +7,12 @@
 //   function on_start() end         -- after every kickoff/reset
 //   function on_tick(tick) end      -- every 120 Hz tick, before physics
 //   function on_goal(team) end      -- team 0 = blue, 1 = orange
+//   function on_enter(zone, car_id) end -- a car entered a trigger, checkpoint or finish zone
 // API:
 //   ol.ball() -> {x,y,z,vx,vy,vz}        ol.set_ball(x,y,z,vx,vy,vz)
 //   ol.cars() -> {{id,team,x,y,z,vx,vy,vz,boost,on_ground}, ...}
 //   ol.set_boost(car_id, amount)        ol.message(text)
+//   ol.set_car(car_id, x,y,z, vx,vy,vz)  ol.respawn(car_id)  -- back to the last checkpoint
 //   ol.add_score(team, n)               ol.reset()      ol.tick() -> number
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -19,6 +21,8 @@ export interface ScriptApi {
   cars(): { id: number; team: number; pos: number[]; vel: number[]; boost: number; onGround: boolean }[];
   setBall(v: number[]): void;
   setBoost(id: number, amount: number): void;
+  setCar(id: number, v: number[]): void;
+  respawn(id: number): void;
   message(text: string): void;
   addScore(team: number, n: number): void;
   reset(): void;
@@ -70,7 +74,7 @@ export class ModeScript {
   private L: any;
   private f: any;
   error = '';
-  private has = { start: false, tick: false, goal: false };
+  private has = { start: false, tick: false, goal: false, enter: false };
   private api: ScriptApi;
 
   constructor(fengari: any, source: string, api: ScriptApi, seed = 1) {
@@ -104,7 +108,7 @@ export class ModeScript {
       this.error = this.popError(); return;
     }
     if (!this.pcall(0)) return;
-    for (const k of ['start', 'tick', 'goal'] as const) {
+    for (const k of ['start', 'tick', 'goal', 'enter'] as const) {
       lua.lua_getglobal(L, to_luastring(`on_${k}`)); this.has[k] = lua.lua_isfunction(L, -1); lua.lua_pop(L, 1);
     }
   }
@@ -112,6 +116,12 @@ export class ModeScript {
   start() { this.call('start'); }
   tick(t: number) { this.call('tick', t); }
   goal(team: number) { this.call('goal', team); }
+  enter(zone: string, car: number) {
+    if (this.error || !this.has.enter) return;
+    const { lua, to_luastring } = this.f;
+    lua.lua_getglobal(this.L, to_luastring('on_enter')); lua.lua_pushstring(this.L, to_luastring(zone)); lua.lua_pushinteger(this.L, car);
+    this.pcall(2);
+  }
   get ok() { return !this.error; }
 
   private call(k: 'start' | 'tick' | 'goal', arg?: number) {
@@ -169,6 +179,8 @@ export class ModeScript {
       return 1;
     });
     this.fn('set_ball', (Ls) => { api.setBall([1, 2, 3, 4, 5, 6].map((i) => (lua.lua_isnoneornil(Ls, i) ? 0 : num(Ls, i)))); return 0; });
+    this.fn('set_car', (Ls) => { api.setCar(num(Ls, 1), [2, 3, 4, 5, 6, 7].map((i) => (lua.lua_isnoneornil(Ls, i) ? 0 : num(Ls, i)))); return 0; });
+    this.fn('respawn', (Ls) => { api.respawn(num(Ls, 1)); return 0; });
     this.fn('set_boost', (Ls) => { api.setBoost(num(Ls, 1), Math.max(0, Math.min(100, num(Ls, 2)))); return 0; });
     this.fn('message', (Ls) => { api.message(this.str(Ls, 1).slice(0, 200)); return 0; });
     this.fn('add_score', (Ls) => { api.addScore(num(Ls, 1) === 1 ? 1 : 0, Math.max(-10, Math.min(10, Math.trunc(num(Ls, 2))))); return 0; });

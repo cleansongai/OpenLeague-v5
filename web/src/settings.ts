@@ -2,7 +2,8 @@
 import { DEFAULT_CAMERA, type CameraSettings } from './camera.ts';
 import type { Difficulty } from './bots.ts';
 import type { Config } from '../sim/openleague-sim.ts';
-import type { Piece } from './pieces.ts';
+import { clampMap, clampPiece, clampZone, DEFAULT_MAP, type MapInfo, type Piece, type Zone } from './pieces.ts';
+import type { AssetRef } from './assets.ts';
 
 /** Car builder: a custom hitbox on top of a preset, plus an optional imported glTF look. */
 export interface CustomCar {
@@ -19,7 +20,10 @@ export interface CustomCar {
 export interface Creative {
   name: string;
   physics: Partial<Config>;
+  map: MapInfo;
   pieces: Piece[];
+  zones: Zone[];
+  assets: AssetRef[];        // imported 3D files the map uses (their bytes live in IndexedDB)
   car: CustomCar;
   script: string;            // Lua game-mode script ('' = none)
   scriptOn: boolean;
@@ -28,7 +32,10 @@ export interface Creative {
 export const DEFAULT_CREATIVE: Creative = {
   name: 'My mod',
   physics: {},
+  map: { ...DEFAULT_MAP },
   pieces: [],
+  zones: [],
+  assets: [],
   car: { enabled: false, base: 0, size: [120.5, 86.7, 38.7], offsetZ: 20.8, frontRadius: 12.5, backRadius: 15, model: null, modelName: '' },
   script: '',
   scriptOn: false,
@@ -107,12 +114,14 @@ export function loadSettings(extra: Partial<Settings> = {}): Settings {
   const merged = { ...DEFAULT_SETTINGS, ...saved, ...extra };
   const car = { ...DEFAULT_SETTINGS.car, ...saved.car, ...extra.car };
   car.body = OLD_BODY_IDS[car.body] ?? (BODIES.some((b) => b.id === car.body) ? car.body : 'pivot');
+  const cr = { ...saved.creative, ...extra.creative }; // maps saved before pieces had height and tilt load too
   return {
     ...merged,
     car,
     camera: { ...DEFAULT_SETTINGS.camera, ...saved.camera, ...extra.camera },
     keys: { ...saved.keys, ...extra.keys },
-    creative: { ...DEFAULT_CREATIVE, ...saved.creative, ...extra.creative,
+    creative: { ...structuredClone(DEFAULT_CREATIVE), ...saved.creative, ...extra.creative, map: clampMap(cr.map),
+      pieces: (cr.pieces ?? []).map((p) => clampPiece(p)), zones: (cr.zones ?? []).map((z) => clampZone(z)), assets: cr.assets ?? [],
       car: { ...DEFAULT_CREATIVE.car, ...saved.creative?.car, ...extra.creative?.car } },
   };
 }

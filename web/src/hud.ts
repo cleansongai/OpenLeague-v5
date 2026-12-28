@@ -2,7 +2,7 @@
 
 export interface HudState {
   boost: number; speed: number; supersonic: boolean; unlimited: boolean;
-  score: number[]; paused: boolean; timeline: { pos: number; len: number } | null;
+  showScore: boolean; score: number[]; paused: boolean; timeline: { pos: number; len: number } | null;
   ballCam: boolean; gamepad: string;
   clock: string; countdown: number; mode: string;
 }
@@ -41,6 +41,7 @@ export class Hud {
     this.speed.textContent = `${Math.round(s.speed * 0.036)} km/h`;
     this.speed.classList.toggle('ss', s.supersonic);
     this.score.innerHTML = `<b class="blue">${s.score[0]}</b><span>–</span><b class="orange">${s.score[1]}</b>`;
+    this.score.hidden = !s.showScore; this.clock.classList.toggle('top', !s.showScore);
     this.timeline.hidden = !s.timeline;
     if (s.timeline) this.bar.style.width = `${(100 * s.timeline.pos) / Math.max(1, s.timeline.len)}%`;
     this.camLabel.textContent = s.ballCam ? 'Ball cam' : 'Car cam';

@@ -99,6 +99,9 @@ interface Exports {
   ol_add_car_custom(sim: number, hitbox: number, team: number): number;
   ol_add_static_mesh(sim: number, tris: number, count: number): number;
   ol_clear_static_meshes(sim: number): number;
+  ol_add_mover(sim: number, tris: number, n: number, motion: number): number;
+  ol_begin_edit(sim: number): void;
+  ol_end_edit(sim: number): number;
   ol_get_pads(sim: number, out: number, cap: number): number;
   ol_arena_mesh_tri_count(): number;
   ol_arena_mesh_verts(): number;
@@ -256,6 +259,12 @@ function writeBody(v: DataView, o: number, b: Body) {
   vals.forEach((x, i) => v.setFloat32(o + i * 4, x, true));
 }
 
+/** Motion of a moving piece, a pure function of the tick. Periods in ticks (0 = off, otherwise >= 12). */
+export interface Motion {
+  origin: [number, number, number]; travel: [number, number, number]; axis: [number, number, number];
+  travelPeriod: number; travelPhase: number; spinPeriod: number;
+}
+
 /** One simulation instance. Call destroy() when done. */
 export class Arena {
   private sim: number;
@@ -306,6 +315,23 @@ export class Arena {
     const r = this.m.x.ol_add_static_mesh(this.sim, p, n);
     this.m.x.ol_free(p);
     if (r !== 0) throw new Error(`addStaticMesh failed (${r})`);
+  }
+  /** Add a moving piece: triangles relative to motion.origin (see ol_motion in ol_sim.h). */
+  addMover(tris: Float32Array, m: Motion) {
+    const n = Math.floor(tris.length / 9), x = this.m.x;
+    const p = x.ol_alloc(n * 36 + 48);
+    new Float32Array(x.memory.buffer, p + 48, n * 9).set(tris.subarray(0, n * 9));
+    const v = this.m.view(p, 48);
+    [...m.origin, ...m.travel, ...m.axis].forEach((f, i) => v.setFloat32(i * 4, f, true));
+    v.setUint32(36, m.travelPeriod, true); v.setUint32(40, m.travelPhase, true); v.setInt32(44, m.spinPeriod, true);
+    const r = x.ol_add_mover(this.sim, p + 48, n, p);
+    x.ol_free(p);
+    if (r !== 0) throw new Error(`addMover failed (${r})`);
+  }
+  /** Run several creative edits with a single arena rebuild at the end. */
+  edit(f: () => void) {
+    this.m.x.ol_begin_edit(this.sim);
+    try { f(); } finally { if (this.m.x.ol_end_edit(this.sim) !== 0) throw new Error('arena edit failed'); }
   }
   clearStaticMeshes() { this.m.x.ol_clear_static_meshes(this.sim); }
   resetKickoff(seed = 0) { this.m.x.ol_reset_kickoff(this.sim, seed); }

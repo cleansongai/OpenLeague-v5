@@ -1,15 +1,20 @@
 // The 120 Hz fixed-step loop. Freeplay and matches (1v1-3v3 with bots), rewind (snapshots + recorded
 // inputs), ball prediction, creative-mode physics/pieces/custom car and Lua game modes.
 import { Team, EventType, TICK_RATE } from '../sim/openleague-sim.ts';
-import type { OpenLeagueSim, Arena, SimState, Input, HitboxInfo } from '../sim/openleague-sim.ts';
+import type { OpenLeagueSim, Arena, SimState, Input, HitboxInfo, Body } from '../sim/openleague-sim.ts';
 import { Controls, toSimInput, applyBindings, type Actions } from './input.ts';
 import { ChaseCamera, toThree } from './camera.ts';
-import { World, resolveStyle, type ResolvedStyle } from './render.ts';
+import { World, resolveStyle, bodyQuat, type ResolvedStyle } from './render.ts';
+import { Quaternion } from 'three';
 import { Menu, type Change } from './menu.ts';
 import { saveSettings, hitboxOf, BODIES, DEFAULT_SETTINGS, type Settings, type CarStyle } from './settings.ts';
 import { Hud } from './hud.ts';
 import { Bot, predictBall, type BallPath } from './bots.ts';
-import { pieceTriangles } from './pieces.ts';
+import { pieceTriangles, orientedTriangles, isMoving, motionOf } from './pieces.ts';
+import { Course, fmtTime, type CourseApi } from './course.ts';
+import { assetTriangles, hydrate } from './assets.ts';
+import { Editor } from './editor.ts';
+import { Mode } from '../sim/openleague-sim.ts';
 import { ModeScript, loadFengari, type ScriptApi } from './script.ts';
 
 const DT = 1 / TICK_RATE;
@@ -18,6 +23,9 @@ const HISTORY_SECONDS = 30;            // rewind window
 const PATH_EVERY = 6;                  // ball prediction refresh (20 Hz)
 const COUNTDOWN_TICKS = 3 * TICK_RATE; // kickoff countdown in matches
 const GOAL_PAUSE = 2.5;                // seconds of celebration before the next kickoff
+
+type Ghost = number[][]; // [x,y,z, qx,qy,qz,qw] in view space every GHOST_EVERY ticks
+const GHOST_EVERY = 6;
 
 interface Frame { inputs: Map<number, Input>; }
 interface CarMeta { hitbox: HitboxInfo; style: CarStyle; team: number; bot: Bot | null; model: string | null; }
@@ -50,6 +58,12 @@ export class Game {
   private frames: Frame[] = [];
   private paused = false;
   private scrubTick = 0;
+  // maps
+  private course: Course | null = null;
+  private editor: Editor;
+  private ghostRun: Ghost = [];
+  private ghostBest: Ghost | null = null;
+  private loadingAssets = false;
   // scripting
   private script: ModeScript | null = null;
   private scriptLoading = false;
@@ -65,7 +79,9 @@ export class Game {
     applyBindings(settings.keys);
     this.controls = new Controls(canvas);
     this.menu = new Menu(menuRoot, sim, settings, this.controls, (what) => this.onSettings(what));
+    this.menu.onEdit = () => this.openEditor();
     addEventListener('keydown', (e) => {
+      if (e.code === 'Tab' && !this.menu.open && !this.editor.active) { e.preventDefault(); if (!e.repeat) this.openEditor(); return; }
       if (e.code === 'Escape' && !e.repeat) { e.preventDefault(); this.menu.toggle(); if (!this.menu.open) this.canvas.focus(); }
     });
     (hudRoot.querySelector('#menu-btn') as HTMLButtonElement | null)?.addEventListener('click', () => this.menu.toggle(true));
@@ -76,7 +92,11 @@ export class Game {
       (_team, id) => this.cars.get(id)?.hitbox ?? sim.hitbox(0),
       (team, id) => this.styleOf(team, id),
       (id) => this.cars.get(id)?.model ?? null);
-    this.world.setPieces(this.settings.creative.pieces.map(pieceTriangles));
+    this.world.setMap(this.settings.creative.pieces, this.settings.creative.zones, this.settings.creative.map);
+    this.editor = new Editor(document.getElementById('editor')!, canvas, this.world, {
+      creative: () => this.settings.creative, save: () => saveSettings(this.settings), toast: (t, ms) => this.hud.toast(t, ms),
+      menu: () => this.menu.toggle(true), menuOpen: () => this.menu.open, play: (from) => this.leaveEditor(from),
+    });
     this.cam.ballCam = this.settings.ballCam;
     this.cam.settings = this.settings.camera;
     const ro = new ResizeObserver(() => this.resize());
@@ -94,7 +114,9 @@ export class Game {
   private physics() {
     const c = this.settings.creative.physics;
     // Freeplay's unlimited boost is a convenience on top of whatever physics the creative mod sets
-    return this.settings.mode === 'freeplay' && this.settings.unlimitedBoost ? { ...c, boostUsedPerSecond: 0 } : { ...c };
+    // (timed courses always use real boost, so best times are comparable)
+    const timed = this.settings.creative.zones.some((z) => z.kind === 'finish');
+    return this.settings.mode === 'freeplay' && this.settings.unlimitedBoost && !timed ? { ...c, boostUsedPerSecond: 0 } : { ...c };
   }
 
   private playerHitbox(): HitboxInfo {
@@ -110,16 +132,37 @@ export class Game {
     };
   }
 
+  private get openWorld() { return this.settings.creative.map.base === 'open'; }
+  private get mapHasBall() { return this.settings.creative.map.ball; }
+  private get needsPredictor() { return this.mapHasBall && (this.settings.prediction || this.settings.mode === 'match' || this.settings.bot); }
+
+  /** The map as the sim sees it: still pieces merged into one mesh, moving ones as movers. */
+  private buildArena(): Arena {
+    const c = this.settings.creative, solid = c.pieces.filter((p) => !p.ghost);
+    const arena = this.sim.createArena({ ...this.physics(), mode: this.openWorld ? Mode.Void : Mode.Soccar });
+    const still = solid.filter((p) => !isMoving(p)).map((p) => pieceTriangles(p, assetTriangles)), n = still.reduce((a, t) => a + t.length, 0);
+    let skipped = 0;
+    arena.edit(() => {
+      if (n) {
+        const all = new Float32Array(n); let o = 0; for (const t of still) { all.set(t, o); o += t.length; }
+        for (let i = 0; i < n; i++) all[i] = Math.max(-19999, Math.min(19999, all[i]));
+        const MAX = 190_000 * 9; for (let i = 0; i < n; i += MAX) arena.addStaticMesh(all.subarray(i, i + MAX));
+      }
+      for (const p of solid.filter(isMoving)) { const t = orientedTriangles(p, assetTriangles); if (t.length) try { arena.addMover(t, motionOf(p)); } catch { skipped++; } }
+    });
+    if (skipped) this.hud.toast(`${skipped} moving pieces were left out (64 at most, 50,000 triangles each)`, 4000);
+    return arena;
+  }
+
   private newArena() {
+    this.loadAssets();
     this.arena?.destroy();
     this.cars.clear();
     const s = this.settings;
-    this.arena = this.sim.createArena(this.physics());
-    for (const p of s.creative.pieces) this.arena.addStaticMesh(pieceTriangles(p));
+    this.arena = this.buildArena();
     // the predictor sees the same physics and pieces, so the prediction line bends off them correctly
     this.predictor.destroy();
-    this.predictor = this.sim.createArena(this.physics());
-    for (const p of s.creative.pieces) this.predictor.addStaticMesh(pieceTriangles(p));
+    this.predictor = this.needsPredictor ? this.buildArena() : this.sim.createArena();
 
     const custom = s.creative.car.enabled;
     const hb = this.playerHitbox();
@@ -138,15 +181,95 @@ export class Game {
       this.score = [0, 0];
       this.clock = s.matchMinutes * 60 * TICK_RATE;
       this.overtime = false; this.overtimeTicks = 0; this.finished = false;
-    } else if (s.bot) addBot(1, 0);
+    } else if (s.bot && !this.openWorld) addBot(1, 0);
     this.world?.setBallRadius(this.arena.getConfig().ballRadius);
-    this.world?.setPieces(s.creative.pieces.map(pieceTriangles));
+    this.world?.setMap(s.creative.pieces, s.creative.zones, s.creative.map);
+    this.cam.walls = !this.openWorld;
+    this.course = s.creative.zones.length || this.openWorld ? new Course(s.creative.zones, s.creative.map, this.playerId, this.loadBest()) : null;
+    if (this.course) this.course.onBest = (t) => this.saveBest(t);
+    this.world?.clearGhost();
     this.kickoff();
+  }
+
+  // ---------------- maps: files, best times, editor ----------------
+  private async loadAssets() {
+    const refs = this.settings.creative.assets;
+    if (this.loadingAssets || !refs.some((r) => !assetTriangles(r.id))) return;
+    this.loadingAssets = true;
+    const missing = await hydrate(refs);
+    this.loadingAssets = false;
+    if (missing.length) this.hud.toast(`Missing 3D file${missing.length > 1 ? 's' : ''}: ${missing.join(', ')}. Import again in the editor.`, 5000);
+    if (missing.length < refs.length) { if (this.editor.active) this.editor.refresh(); else this.newArena(); }
+  }
+
+  /** Times belong to a layout: editing the course starts a fresh record. */
+  private timeKey() {
+    const { pieces, zones } = this.settings.creative, s = JSON.stringify([pieces, zones, this.settings.creative.physics]); let h = 5381;
+    for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
+    return `openleague.best.${h.toString(36)}`;
+  }
+  private loadBest(): number | null {
+    this.ghostBest = null;
+    try { const b = JSON.parse(localStorage.getItem(this.timeKey()) ?? 'null'); if (b) { this.ghostBest = b.g; return b.t; } } catch { /* unavailable */ }
+    return null;
+  }
+  private saveBest(t: number) {
+    this.ghostBest = this.ghostRun;
+    try { localStorage.setItem(this.timeKey(), JSON.stringify({ t, g: this.ghostRun })); } catch { /* full or unavailable */ }
+  }
+
+  openEditor() {
+    if (this.settings.mode === 'match') { this.hud.toast('The map editor works in Freeplay (Esc, Play)'); return; }
+    const me = this.cur.cars.find((c) => c.id === this.playerId);
+    if (this.menu.open) this.menu.toggle(false);
+    this.controls.suspended = true;
+    document.exitPointerLock?.();
+    this.world.setPrediction(null); this.world.setGhost(null, this.sim.hitbox(0), this.styleOf(0, this.playerId));
+    this.editor.open(me ? { pos: [...me.body.pos], yaw: (Math.atan2(me.body.rot[1], me.body.rot[0]) * 180) / Math.PI } : undefined);
+  }
+
+  private leaveEditor(from?: { pos: [number, number, number]; yaw: number }) {
+    this.editor.close(); this.controls.suspended = false; this.canvas.focus();
+    this.newArena();
+    if (!from) return;
+    const me = this.cur.cars.find((c) => c.id === this.playerId); if (!me) return;
+    this.arena.setCar({ ...Course.carAt(me, { kind: 'start', name: '', x: from.pos[0], y: from.pos[1], z: from.pos[2], rot: from.yaw, w: 0, l: 0, h: 0 }), onGround: false, boost: 100 });
+    if (this.mapHasBall) { const r = (from.yaw * Math.PI) / 180; this.arena.setBall({ ...this.cur.ball, pos: [from.pos[0] + Math.cos(r) * 900, from.pos[1] + Math.sin(r) * 900, from.pos[2] + 200], vel: [0, 0, -1], angVel: [0, 0, 0] }); }
+    this.path = null; this.resetHistory(); this.cam.snap();
+  }
+
+  private readonly courseApi: CourseApi = {
+    setCar: (c) => { this.arena.setCar(c); this.cur = this.arena.getState(); },
+    setBall: (p, v) => { this.arena.setBall({ ...this.cur.ball, pos: p as [number, number, number], vel: v as [number, number, number] }); this.cur = this.arena.getState(); this.path = null; },
+    message: (t) => this.hud.toast(t, 2200),
+    goal: (team) => this.scoreGoal(team),
+    enter: (zone, id) => this.script?.enter(zone, id),
+  };
+
+  private scoreGoal(team: number) {
+    if (this.goalResetAt >= 0) return;
+    this.score[team]++;
+    this.script?.goal(team);
+    this.hud.goal(team, this.score);
+    this.goalResetAt = this.time + GOAL_PAUSE;
+    if (this.overtime) this.endMatch();
+  }
+
+  /** R on a course: back to the last checkpoint. Returns false when there's nothing to go back to. */
+  private respawn() {
+    const me = this.cur.cars.find((c) => c.id === this.playerId);
+    if (!me || !this.course || this.course.done || !this.course.passed || !this.course.respawn(me, this.courseApi)) return false;
+    this.prev = this.cur; this.cam.snap(); return true;
   }
 
   private kickoff() {
     this.hud.hideBanner();
     this.arena.resetKickoff(this.kickoffSeed++);
+    if (this.course) {
+      this.cur = this.arena.getState(); this.course.restart(this.cur, this.courseApi); this.ghostRun = [];
+      const s = this.course.starts[0];
+      if (this.openWorld && this.mapHasBall) { const r = ((s?.rot ?? 90) * Math.PI) / 180; this.arena.setBall({ ...this.arena.getState().ball, pos: [(s?.x ?? 0) + Math.cos(r) * 1200, (s?.y ?? 0) + Math.sin(r) * 1200, (s?.z ?? 0) + 400], vel: [0, 0, -1], angVel: [0, 0, 0] }); }
+    }
     this.goalResetAt = -1;
     this.countdown = this.settings.mode === 'match' ? COUNTDOWN_TICKS : 0;
     for (const m of this.cars.values()) m.bot?.reset();
@@ -162,15 +285,19 @@ export class Game {
     this.startTick = Number(this.cur.tick);
     this.keyframes.clear();
     this.frames = [];
-    this.keyframes.set(this.startTick, this.arena.snapshot());
+    if (this.canRewind) this.keyframes.set(this.startTick, this.arena.snapshot());
     this.paused = false;
   }
+
+  /** Zones and scripts act outside the sim's recorded inputs, so those maps can't be scrubbed. */
+  private get canRewind() { return !this.script && !this.course; }
 
   private resize() {
     const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
     if (!w || !h) return;
     this.world?.resize(w, h);
     this.cam.resize(w, h);
+    this.editor?.resize(w, h);
   }
 
   start() {
@@ -192,13 +319,13 @@ export class Game {
     if (what === 'keys') applyBindings(s.keys);
     if (what === 'physics') {
       // live: keeps cars and ball where they are
-      this.arena.setConfig({ ...this.sim.defaultConfig(), ...this.physics() });
-      this.predictor.setConfig({ ...this.sim.defaultConfig(), ...this.physics() });
+      this.arena.setConfig({ ...this.sim.defaultConfig(this.openWorld ? Mode.Void : Mode.Soccar), ...this.physics() });
+      if (this.needsPredictor) this.predictor.setConfig({ ...this.sim.defaultConfig(this.openWorld ? Mode.Void : Mode.Soccar), ...this.physics() });
       this.world.setBallRadius(this.arena.getConfig().ballRadius);
       this.resetHistory();
     }
     if (what === 'script') this.loadScript();
-    if (what === 'mod') { this.newArena(); this.loadScript(); }
+    if (what === 'mod') { if (this.editor.active) this.editor.refresh(); this.newArena(); this.loadScript(); }
     if (what === 'game') {
       this.cam.ballCam = s.ballCam;
       if (!s.prediction) this.world.setPrediction(null);
@@ -210,6 +337,11 @@ export class Game {
   // ---------------- per frame ----------------
   private frame(dt: number) {
     this.time += dt;
+    this.world.adapt(dt);
+    if (this.editor.active) {
+      if (!this.menu.open) this.editor.frame(dt, this.time);
+      this.world.render(this.editor.cam); return;
+    }
     const a = this.controls.read();
     this.handleButtons(a);
 
@@ -232,9 +364,10 @@ export class Game {
     if (a.ballCamToggle) { this.cam.ballCam = !this.cam.ballCam; s.ballCam = this.cam.ballCam; saveSettings(s); this.hud.toast(this.cam.ballCam ? 'Ball cam' : 'Car cam'); }
     if (a.help) this.hud.toggleHelp();
     if (a.reset && this.finished) { this.newArena(); this.hud.toast('Rematch'); return; }
-    if (a.reset || a.kickoff) { if (s.mode === 'match' && a.reset) { this.newArena(); this.hud.toast('New match'); } else { this.kickoff(); this.hud.toast(a.reset ? 'Reset' : 'Kickoff'); } }
+    if (a.reset && this.respawn()) return;
+    if (a.reset || a.kickoff) { if (s.mode === 'match' && a.reset) { this.newArena(); this.hud.toast('New match'); } else { this.kickoff(); this.hud.toast(this.course?.timed ? 'Restart' : a.reset ? 'Reset' : 'Kickoff'); } }
     if (a.pop && s.mode === 'freeplay') this.popBall();
-    if (a.prediction) { s.prediction = !s.prediction; saveSettings(s); if (!s.prediction) this.world.setPrediction(null); this.hud.toast(`Ball prediction ${s.prediction ? 'on' : 'off'}`); }
+    if (a.prediction) { s.prediction = !s.prediction; saveSettings(s); if (s.prediction && this.mapHasBall) { this.predictor.destroy(); this.predictor = this.buildArena(); this.path = null; } if (!s.prediction) this.world.setPrediction(null); this.hud.toast(`Ball prediction ${s.prediction ? 'on' : 'off'}`); }
     if (a.bot && s.mode === 'freeplay') { s.bot = !s.bot; saveSettings(s); this.newArena(); this.hud.toast(s.bot ? 'Bot opponent on' : 'Bot opponent off'); }
     if (a.unlimited && s.mode === 'freeplay') { s.unlimitedBoost = !s.unlimitedBoost; saveSettings(s); this.newArena(); this.hud.toast(`Unlimited boost ${s.unlimitedBoost ? 'on' : 'off'}`); }
     if (a.pause) this.togglePause();
@@ -242,20 +375,28 @@ export class Game {
 
   // ---------------- simulation ----------------
   private tick(a: Actions) {
-    if (!this.path || Number(this.cur.tick) % PATH_EVERY === 0) {
+    if (this.needsPredictor && (!this.path || Number(this.cur.tick) % PATH_EVERY === 0)) {
       this.path = predictBall(this.predictor, this.cur.ball);
       if (this.settings.prediction) this.world.setPrediction(this.path.pos.flat());
     }
     const inputs = new Map<number, Input>();
     const frozen = this.countdown > 0;
     inputs.set(this.playerId, frozen ? {} : toSimInput(a));
-    for (const [id, m] of this.cars) if (m.bot) inputs.set(id, frozen ? {} : m.bot.act(this.cur, this.path));
+    for (const [id, m] of this.cars) if (m.bot) inputs.set(id, frozen ? {} : m.bot.act(this.cur, this.path!));
     if (this.script && !this.paused) this.script.tick(Number(this.cur.tick));
     this.applyAndStep(inputs);
-    this.frames.push({ inputs });
-    const tick = Number(this.cur.tick);
-    if ((tick - this.startTick) % KEYFRAME_EVERY === 0) this.keyframes.set(tick, this.arena.snapshot());
-    this.trimHistory();
+    if (this.canRewind) {
+      this.frames.push({ inputs });
+      const tick = Number(this.cur.tick);
+      if ((tick - this.startTick) % KEYFRAME_EVERY === 0) this.keyframes.set(tick, this.arena.snapshot());
+      this.trimHistory();
+    }
+    if (this.course) {
+      this.course.tick(this.cur, this.courseApi);
+      const c = this.course, me = this.cur.cars.find((x) => x.id === this.playerId);
+      if (me && c.timed && c.clock !== null && !c.done && c.clock % GHOST_EVERY === 0 && this.ghostRun.length < 6000) this.ghostRun.push(ghostPose(me));
+      if (this.mapHasBall && this.openWorld && this.cur.ball.pos[2] < this.settings.creative.map.killZ) this.resetBall();
+    }
 
     if (this.countdown > 0) this.countdown--;
     else if (this.settings.mode === 'match' && this.goalResetAt < 0) {
@@ -268,13 +409,7 @@ export class Game {
     }
 
     for (const e of this.arena.pollEvents()) {
-      if (e.type === EventType.Goal && this.goalResetAt < 0) {
-        this.score[e.a]++;
-        this.script?.goal(e.a);
-        this.hud.goal(e.a, this.score);
-        this.goalResetAt = this.time + GOAL_PAUSE;
-        if (this.overtime) this.endMatch();
-      }
+      if (e.type === EventType.Goal) this.scoreGoal(e.a);
       if (e.type === EventType.Demo) this.hud.toast(e.b === this.playerId ? 'Demolished!' : 'Demolition!');
     }
     if (this.goalResetAt > 0 && this.time >= this.goalResetAt && !this.finished) this.kickoff();
@@ -312,7 +447,7 @@ export class Game {
 
   // ---------------- rewind ----------------
   private togglePause() {
-    if (this.script && !this.paused) { this.hud.toast('Rewind is off while a game-mode script runs'); return; }
+    if (!this.canRewind) { this.hud.toast(this.script ? 'Rewind is off while a game-mode script runs' : 'Rewind is off on maps with zones'); return; }
     if (!this.paused) {
       this.paused = true;
       this.scrubTick = Number(this.cur.tick);
@@ -350,7 +485,7 @@ export class Game {
     this.cur = this.arena.getState();
     this.prev = this.cur;
     this.scrubTick = target;
-    if (this.settings.prediction) { this.path = predictBall(this.predictor, this.cur.ball); this.world.setPrediction(this.path.pos.flat()); }
+    if (this.settings.prediction && this.needsPredictor) { this.path = predictBall(this.predictor, this.cur.ball); this.world.setPrediction(this.path.pos.flat()); }
   }
 
   // ---------------- game-mode scripts ----------------
@@ -367,6 +502,8 @@ export class Game {
         cars: () => this.cur.cars.map((x) => ({ id: x.id, team: x.team, pos: [...x.body.pos], vel: [...x.body.vel], boost: x.boost, onGround: x.onGround })),
         setBall: (v) => { this.arena.setBall({ ...this.cur.ball, pos: [v[0], v[1], Math.max(v[2], 93)], vel: [v[3], v[4], v[5] || 0.01], angVel: [0, 0, 0] }); this.cur = this.arena.getState(); this.path = null; },
         setBoost: (id, amount) => { const car = this.cur.cars.find((x) => x.id === id); if (car) { this.arena.setCar({ ...car, boost: amount }); this.cur = this.arena.getState(); } },
+        setCar: (id, v) => { const c = this.cur.cars.find((x) => x.id === id); if (c) this.courseApi.setCar({ ...c, onGround: false, body: { ...c.body, pos: [v[0], v[1], v[2]], vel: [v[3], v[4], v[5]] } }); },
+        respawn: (id) => { const c = this.cur.cars.find((x) => x.id === id); if (c) this.course?.respawn(c, this.courseApi); },
         message: (t) => this.hud.toast(t, 2200),
         addScore: (team, n) => { this.score[team] = Math.max(0, this.score[team] + n); },
         reset: () => { this.goalResetAt = this.time; },
@@ -386,6 +523,10 @@ export class Game {
   }
 
   // ---------------- extras ----------------
+  private resetBall() {
+    const s = this.course?.starts[0], me = this.cur.cars.find((c) => c.id === this.playerId), at = s ? [s.x, s.y, s.z] : me ? [...me.body.pos] : [0, 0, 0], r = ((s?.rot ?? 90) * Math.PI) / 180;
+    this.courseApi.setBall([at[0] + Math.cos(r) * 1200, at[1] + Math.sin(r) * 1200, at[2] + 400], [0, 0, -1]);
+  }
   private popBall() {
     const car = this.cur.cars.find((c) => c.id === this.playerId);
     if (!car) return;
@@ -399,31 +540,53 @@ export class Game {
   }
 
   // ---------------- draw ----------------
+  private drawGhost(alpha: number) {
+    const c = this.course, g = this.ghostBest;
+    if (!c?.timed || !g || c.clock === null || c.done) { this.world.setGhost(null, this.sim.hitbox(0), this.styleOf(0, this.playerId)); return; }
+    const t = (c.clock + alpha - 1) / GHOST_EVERY, i = Math.max(0, Math.floor(t)), a = g[i], b = g[i + 1] ?? a;
+    if (!a) { this.world.setGhost(null, this.sim.hitbox(0), this.styleOf(0, this.playerId)); return; }
+    const k = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) > 800 ? 0 : Math.max(0, t - i);
+    const q = new Quaternion(a[3], a[4], a[5], a[6]).slerp(new Quaternion(b[3], b[4], b[5], b[6]), k);
+    this.world.setGhost({ pos: [0, 1, 2].map((j) => a[j] + (b[j] - a[j]) * k), quat: q.toArray() }, this.cars.get(this.playerId)!.hitbox, this.styleOf(0, this.playerId));
+  }
+
   private render(dt: number, alpha: number) {
     if (this.script && !this.script.ok) { this.hud.setScriptStatus(`Script stopped: ${this.script.error}`); this.script = null; }
     this.world.draw(this.prev, this.cur, alpha, this.boosting, dt, this.time);
+    this.drawGhost(alpha);
     const me = this.cur.cars.find((c) => c.id === this.playerId);
     if (me) {
       const b = me.body;
       const pc = this.prev.cars.find((c) => c.id === this.playerId) ?? me;
       const t = alpha;
       const car = toThree(pc.body.pos[0] + (b.pos[0] - pc.body.pos[0]) * t, pc.body.pos[1] + (b.pos[1] - pc.body.pos[1]) * t, pc.body.pos[2] + (b.pos[2] - pc.body.pos[2]) * t);
-      const ball = toThree(...this.cur.ball.pos);
+      const c = this.course, next = c?.timed && !c.done ? c.checkpoints[c.passed] ?? this.settings.creative.zones.find((z) => z.kind === 'finish') ?? null : null;
+      // Ball cam needs something to look at: on maps without a ball it follows the next gate
+      const aim = this.mapHasBall || !next ? null : toThree(next.x, next.y, next.z + 150);
+      const ball = aim ?? toThree(...this.cur.ball.pos);
+      const hasTarget = this.mapHasBall || !!aim, wanted = this.cam.ballCam; if (!hasTarget) this.cam.ballCam = false;
       this.cam.update(dt, car, toThree(b.rot[0], b.rot[1], b.rot[2]), toThree(...b.vel), ball);
+      this.cam.ballCam = wanted;
+      this.world.map.update(Number(this.prev.tick) + alpha, car, this.cam.cam.position, c ? { next, recharge: c.recharge } : null);
       const s = this.settings;
       const unlimited = (this.arena.getConfig().boostUsedPerSecond ?? 1) === 0;
       this.hud.update({
         boost: me.boost, speed: Math.hypot(...b.vel), supersonic: me.isSupersonic, unlimited,
-        score: this.score, paused: this.paused,
+        showScore: this.mapHasBall, score: this.score, paused: this.paused,
         timeline: this.paused ? { pos: this.scrubTick - this.startTick, len: this.frames.length } : null,
         ballCam: this.cam.ballCam, gamepad: this.controls.gamepadName,
-        clock: s.mode === 'match' ? (this.overtime ? `+${fmt(this.overtimeTicks)}` : fmt(this.clock)) : '',
+        clock: c?.timed ? `${fmtTime(c.clock ?? 0)}${c.checkpoints.length ? `   ${c.passed}/${c.checkpoints.length}` : ''}${c.best !== null ? `   best ${fmtTime(c.best)}` : ''}` : s.mode === 'match' ? (this.overtime ? `+${fmt(this.overtimeTicks)}` : fmt(this.clock)) : '',
         countdown: this.countdown > 0 ? Math.ceil(this.countdown / TICK_RATE) : 0,
-        mode: s.mode === 'match' ? `${s.teamSize}v${s.teamSize} · ${s.difficulty === 'allstar' ? 'All-Star' : s.difficulty[0].toUpperCase() + s.difficulty.slice(1)} bots` : 'Freeplay',
+        mode: s.mode === 'match' ? `${s.teamSize}v${s.teamSize} · ${s.difficulty === 'allstar' ? 'All-Star' : s.difficulty[0].toUpperCase() + s.difficulty.slice(1)} bots` : c ? s.creative.name : 'Freeplay',
       });
     }
     this.world.render(this.cam.cam);
   }
+}
+
+function ghostPose(c: { body: { pos: number[]; rot: number[] } }) {
+  const p = toThree(c.body.pos[0], c.body.pos[1], c.body.pos[2]), q = bodyQuat(c.body as Body, new Quaternion());
+  return [p.x, p.y, p.z, q.x, q.y, q.z, q.w].map((v) => +v.toFixed(3));
 }
 
 const fmt = (ticks: number) => {

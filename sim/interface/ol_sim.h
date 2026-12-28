@@ -23,6 +23,7 @@ extern "C" {
 #define OL_MAX_CARS    8
 #define OL_MAX_PADS    64
 #define OL_MAX_EVENTS  64
+#define OL_MAX_MOVERS  64
 
 #ifdef __wasm__
 #define OL_EXPORT(name) __attribute__((export_name(#name)))
@@ -118,6 +119,16 @@ typedef struct {
     uint64_t tick;
 } ol_event;
 
+/* Motion of a moving arena piece: a pure function of the tick, so it replays and rolls back exactly.
+ * Position = origin + travel * (0.5 - 0.5 cos(2 pi (tick + travel_phase) / travel_period)): it eases from
+ * origin to origin + travel and back once per period. It also turns about `axis` (world space) once per
+ * |spin_period| ticks, reversed if negative. A period of 0 turns that part off; otherwise 12 ticks or more. */
+typedef struct {
+    float origin[3], travel[3], axis[3];
+    uint32_t travel_period, travel_phase;
+    int32_t spin_period;
+} ol_motion;
+
 /* One-time global init. Loads OpenLeague's own arena collision (no game files). 0 = ok. */
 OL_EXPORT(ol_init)            int         ol_init(void);
 OL_EXPORT(ol_backend_name)    const char* ol_backend_name(void);
@@ -156,7 +167,13 @@ OL_EXPORT(ol_set_config)      int         ol_set_config(ol_sim* sim, const ol_co
 OL_EXPORT(ol_get_config)      void        ol_get_config(ol_sim* sim, ol_config* out);
 OL_EXPORT(ol_add_car_custom)  int32_t     ol_add_car_custom(ol_sim* sim, const ol_hitbox_info* hitbox, uint32_t team);
 OL_EXPORT(ol_add_static_mesh) int         ol_add_static_mesh(ol_sim* sim, const float* tris, uint32_t tri_count);
+/* Clears static meshes and movers. */
 OL_EXPORT(ol_clear_static_meshes) int     ol_clear_static_meshes(ol_sim* sim);
+/* Moving piece: triangles are relative to motion.origin. Cars ride it, and it pushes cars and the ball. */
+OL_EXPORT(ol_add_mover)       int         ol_add_mover(ol_sim* sim, const float* tris, uint32_t tri_count, const ol_motion* motion);
+/* Wrap several creative edits: the arena is rebuilt once, at ol_end_edit. Don't step or read state between. */
+OL_EXPORT(ol_begin_edit)      void        ol_begin_edit(ol_sim* sim);
+OL_EXPORT(ol_end_edit)        int         ol_end_edit(ol_sim* sim);
 
 /* Geometry for rendering. ol_get_hitbox: 0 ok. ol_get_pads: writes up to cap pads, returns count
  * (same order as ol_state.pad_active). */

@@ -1,0 +1,126 @@
+--- a/libsrc/bullet3-3.24/BulletCollision/BroadphaseCollision/btRSBroadphase.cpp
++++ b/libsrc/bullet3-3.24/BulletCollision/BroadphaseCollision/btRSBroadphase.cpp
+@@ -114,6 +114,10 @@
+ 
+ 	// We should check if each cell actually collides with the object
+ 	bool isTriMesh = colObj && colObj->m_collisionShape->getShapeType() == TRIANGLE_MESH_SHAPE_PROXYTYPE;
++	// OpenLeague: moving arena pieces are kinematic; they claim every cell of their swept AABB, because
++	// the per-cell triangle test below only works for a mesh that stays at the identity transform
++	if (colObj && colObj->isKinematicObject())
++		isTriMesh = false;
+ 
+ 	// For checking if an AABB has any containing triangles
+ 	struct BoolHitTriangleCallback : public btTriangleCallback {
+@@ -121,8 +125,11 @@
+ 		bool hit = false;
+ 
+ 		BoolHitTriangleCallback() {}
++		btVector3 boxMin, boxMax;
+ 		virtual void processTriangle(btVector3* triangle, int partId, int triangleIndex) {
+-			hit = true;
++			// OpenLeague: same exact test the brute-force path used, now on BVH candidates only
++			if (!hit && TestTriangleAgainstAabb2(triangle, boxMin, boxMax))
++				hit = true;
+ 		}
+ 	};
+ 	BoolHitTriangleCallback callbackInst = {};
+@@ -147,13 +154,15 @@
+ 					}
+ 				}
+ 				
+-				if (isTriMesh) {
++				if (isTriMesh && ADD) { // OpenLeague: removal never needed the triangle test
+ 					auto triMeshShape = (btTriangleMeshShape*)colObj->m_collisionShape;
+ 					btVector3 cellMin = _this->GetCellMinPos(i, j, k);
+ 					btVector3 cellMax = cellMin + btVector3(_this->cellSize, _this->cellSize, _this->cellSize);
+ 
+ 					callbackInst.hit = false;
+-					triMeshShape->processAllTriangles(&callbackInst, cellMin, cellMax);
++					callbackInst.boxMin = cellMin; callbackInst.boxMax = cellMax;
++					// OpenLeague: use the BVH; testing every triangle for every cell took seconds on big maps
++					static_cast<btBvhTriangleMeshShape*>(triMeshShape)->btBvhTriangleMeshShape::processAllTriangles(&callbackInst, cellMin, cellMax);
+ 
+ 					if (!callbackInst.hit) {
+ 						numSkipped++;
+--- a/libsrc/bullet3-3.24/BulletCollision/CollisionDispatch/btCollisionWorld.cpp
++++ b/libsrc/bullet3-3.24/BulletCollision/CollisionDispatch/btCollisionWorld.cpp
+@@ -185,6 +185,9 @@
+ 		btAssert(colObj->getWorldArrayIndex() == i);
+ 
+ 		//only update aabb of active objects
++		// OpenLeague: moving arena pieces register their swept volume once, so leave it alone
++		if (colObj->isStaticObject() && colObj->isKinematicObject())
++			continue;
+ 		if (m_forceUpdateAllAabbs || colObj->isActive())
+ 		{
+ 			updateSingleAabb(colObj);
+--- a/src/Sim/Arena/Arena.cpp
++++ b/src/Sim/Arena/Arena.cpp
+@@ -309,7 +309,8 @@
+ 		arenaInst->ball->_OnWorldCollision(arenaInst->gameMode, contactPoint.m_normalWorldOnB, arenaInst->tickTime);
+ 		
+ 		// Set as special (unless in snowday)
+-		if (arenaInst->gameMode != GameMode::SNOWDAY)
++		// OpenLeague: moving arena pieces go through the normal solver so they can push the ball
++		if (arenaInst->gameMode != GameMode::SNOWDAY && !bodyB->isKinematicObject())
+ 			contactPoint.m_isSpecial = true;
+ 	}
+ 	
+--- a/src/Sim/Car/Car.cpp
++++ b/src/Sim/Car/Car.cpp
+@@ -124,7 +124,18 @@
+ 	}
+ 
+ 	float forwardSpeed_UU = _bulletVehicle.getForwardSpeed() * BT_TO_UU;
+-	_UpdateWheels(tickTime, mutatorConfig, numWheelsInContact, forwardSpeed_UU);
++	{ // OpenLeague: driving on a moving arena piece works in that piece's frame
++		float wheelForwardSpeed_UU = forwardSpeed_UU;
++		for (int i = 0; i < _bulletVehicle.m_wheelInfo.size(); i++) {
++			auto* ground = (btRigidBody*)_bulletVehicle.m_wheelInfo[i].m_raycastInfo.m_groundObject;
++			if (ground && ground->isKinematicObject()) {
++				btVector3 groundVel = ground->getVelocityInLocalPoint(_rigidBody.getWorldTransform().m_origin - ground->getWorldTransform().m_origin);
++				wheelForwardSpeed_UU -= groundVel.dot(_bulletVehicle.getForwardVector()) * BT_TO_UU;
++				break;
++			}
++		}
++		_UpdateWheels(tickTime, mutatorConfig, numWheelsInContact, wheelForwardSpeed_UU);
++	}
+ 
+ 	if (numWheelsInContact < 3) {
+ 		_UpdateAirTorque(tickTime, mutatorConfig, numWheelsInContact == 0);
+@@ -450,6 +461,11 @@
+ 
+ 				btVector3 wheelDelta = wheel.m_raycastInfo.m_hardPointWS - _rigidBody.getWorldTransform().m_origin;
+ 
++				// OpenLeague: slip is relative to a moving arena piece
++				btRigidBody* ground = (btRigidBody*)wheel.m_raycastInfo.m_groundObject;
++				if (ground->isKinematicObject())
++					vel -= ground->getVelocityInLocalPoint(wheel.m_raycastInfo.m_contactPointWS - ground->getWorldTransform().m_origin);
++
+ 				auto crossVec = (angularVel.cross(wheelDelta) + vel) * BT_TO_UU;
+ 
+ 				float baseFriction = abs(crossVec.dot(latDir));
+--- a/src/Sim/btVehicleRL/btVehicleRL.cpp
++++ b/src/Sim/btVehicleRL/btVehicleRL.cpp
+@@ -166,6 +166,12 @@
+ 		btVector3 relpos = wheel.m_raycastInfo.m_contactPointWS - m_chassisBody->getWorldTransform().m_origin;
+ 		wheel.m_velAtContactPoint = m_chassisBody->getVelocityInLocalPoint(relpos);
+ 
++		// OpenLeague: suspension works against the velocity of a moving arena piece, not the world
++		if (object->isKinematicObject()) {
++			btRigidBody* mover = btRigidBody::upcast(object);
++			wheel.m_velAtContactPoint -= mover->getVelocityInLocalPoint(wheel.m_raycastInfo.m_contactPointWS - mover->getCenterOfMassPosition());
++		}
++
+ 		float projVel = wheel.m_raycastInfo.m_contactNormalWS.dot(wheel.m_velAtContactPoint);
+ 
+ 		if (denominator > 0.1) {
+@@ -346,7 +352,7 @@
+ 
+ 					btVector3
+ 						v1 = m_chassisBody->getVelocityInLocalPoint(carRelContactPoint),
+-						v2 = groundObject->getVelocityInLocalPoint(carRelContactPoint);
++						v2 = groundObject->getVelocityInLocalPoint(groundObject->isKinematicObject() ? groundObRelContactPoint : carRelContactPoint); // OpenLeague: correct lever arm on moving pieces
+ 					btVector3 contactVel = v1 - v2;
+ 					float relVel = contactVel.dot(forwardDir);
+ 

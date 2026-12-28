@@ -9,6 +9,7 @@ sim/build.sh native
 GOLD_HASH=$(node -e 'console.log(require("./sim/tests/golden/golden.json")[0].hash)')
 ./build/native/golden verify sim/tests/golden/kickoff_2v2_20s.olreplay "$GOLD_HASH"
 ./build/native/creative | tee /tmp/ol_creative_native.txt
+./build/native/movers | tee /tmp/ol_movers_native.txt
 
 if [ -z "${WASI_SDK_PATH:-}" ]; then
   echo "WASI_SDK_PATH not set: skipping WASM build and cross-platform checks"
@@ -18,8 +19,10 @@ sim/build.sh wasm
 node --experimental-strip-types --no-warnings web/sim/test.ts build/wasm/openleague_sim.wasm
 node --no-warnings sim/tests/run_wasi.mjs build/wasm/determinism_wasm.wasm | tee /tmp/ol_wasm.txt
 node --no-warnings sim/tests/run_wasi.mjs build/wasm/creative_wasm.wasm | tee /tmp/ol_creative_wasm.txt
+node --no-warnings sim/tests/run_wasi.mjs build/wasm/movers_wasm.wasm | tee /tmp/ol_movers_wasm.txt
 node --experimental-strip-types --no-warnings web/sim/bots_test.ts build/wasm/openleague_sim.wasm
 (cd web && [ -d node_modules ] || npm install --silent) && node --experimental-strip-types --no-warnings web/sim/script_test.ts
+node --experimental-strip-types --no-warnings web/sim/maps_test.ts build/wasm/openleague_sim.wasm
 
 N=$(grep FINAL_HASH /tmp/ol_native.txt); W=$(grep FINAL_HASH /tmp/ol_wasm.txt)
 if [ "$N" != "$W" ]; then echo "FAIL: native ($N) and WASM ($W) diverge"; exit 1; fi
@@ -27,3 +30,6 @@ echo "native == wasm: $N"
 CN=$(grep CREATIVE_HASH /tmp/ol_creative_native.txt); CW=$(grep CREATIVE_HASH /tmp/ol_creative_wasm.txt)
 if [ "$CN" != "$CW" ]; then echo "FAIL: creative native ($CN) and WASM ($CW) diverge"; exit 1; fi
 echo "creative native == wasm: $CN"
+MN=$(grep MOVERS_HASH /tmp/ol_movers_native.txt); MW=$(grep MOVERS_HASH /tmp/ol_movers_wasm.txt)
+if [ "$MN" != "$MW" ]; then echo "FAIL: movers native ($MN) and WASM ($MW) diverge"; exit 1; fi
+echo "movers native == wasm: $MN"

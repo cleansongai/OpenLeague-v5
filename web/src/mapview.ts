@@ -1,0 +1,155 @@
+// Draws a map: pieces, moving pieces, zones, sky and light.
+import * as THREE from 'three';
+import { toThree } from './camera.ts';
+import { assetObject } from './assets.ts';
+import { localTriangles, rotation, anglesOf, isMoving, motionOf, motionPose, zoneStyle, type MapInfo, type Piece, type Zone } from './pieces.ts';
+import type { Motion } from '../sim/openleague-sim.ts';
+
+export interface MapNode { obj: THREE.Group; type: 'piece' | 'zone'; index: number; }
+const DEFAULT_COLOR: Record<string, string> = { ramp: '#e2e8f0', kicker: '#fbbf24', curve: '#cbd5e1', halfpipe: '#cbd5e1', ring: '#38bdf8', tube: '#a5b4fc', pillar: '#94a3b8', wall: '#cbd5e1', sphere: '#f0abfc', block: '#d9dfe8' };
+
+/** Piece rotation as a three.js quaternion (sim y and z swap places). */
+export function pieceQuat(p: { rot: number; pitch?: number; roll?: number }) {
+  const m = rotation(p), M = new THREE.Matrix4().set(m[0], m[2], m[1], 0, m[6], m[8], m[7], 0, m[3], m[5], m[4], 0, 0, 0, 0, 1);
+  return new THREE.Quaternion().setFromRotationMatrix(M);
+}
+export function anglesFromQuat(q: THREE.Quaternion) {
+  const e = new THREE.Matrix4().makeRotationFromQuaternion(q).elements, at = (r: number, c: number) => e[c * 4 + r], p = [0, 2, 1], m: number[] = [];
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) m.push(at(p[r], p[c]));
+  return anglesOf(m);
+}
+
+/** Solid colour with a 200 uu grid, so speed and distance are easy to read on plain shapes. */
+function gridMaterial(color: string) {
+  const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.62, metalness: 0.05, side: THREE.DoubleSide });
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vP; varying vec3 vN;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvP = position; vN = normal;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vP; varying vec3 vN;').replace('#include <color_fragment>', `#include <color_fragment>
+      vec3 an = abs(normalize(vN)); vec2 g = an.y > max(an.x, an.z) ? vP.xz : (an.x > an.z ? vP.zy : vP.xy);
+      vec2 gw = max(fwidth(g), vec2(0.5)); vec2 gd = abs(fract(g / 200.0 - 0.5) - 0.5) * 200.0;
+      vec2 ln = 1.0 - smoothstep(vec2(2.0), vec2(2.0) + gw * 1.5, gd); float fade = 1.0 - smoothstep(20.0, 80.0, max(gw.x, gw.y));
+      diffuseColor.rgb *= 1.0 - 0.22 * max(ln.x, ln.y) * fade;`);
+  };
+  mat.customProgramCacheKey = () => 'ol-grid';
+  return mat;
+}
+
+function geometryFor(p: Piece) {
+  const t = localTriangles(p), pos = new Float32Array(t.length);
+  for (let i = 0; i < t.length; i += 3) { pos[i] = t[i]; pos[i + 1] = t[i + 2]; pos[i + 2] = t[i + 1]; }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.computeVertexNormals();
+  return g;
+}
+
+function zoneObject(z: Zone, editing: boolean): THREE.Group {
+  const g = new THREE.Group(), c = new THREE.Color(zoneStyle(z.kind).color);
+  if (z.kind === 'goal') c.set(z.team === 1 ? '#ff8a1c' : '#2f7cf6');
+  const glass = (o: number) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: o, depthWrite: false, side: THREE.DoubleSide });
+  // zone frame -> three: along = +x, up = +y, across = +z
+  const box = new THREE.BoxGeometry(z.l, z.h, z.w), edges = new THREE.LineSegments(new THREE.EdgesGeometry(box), new THREE.LineBasicMaterial({ color: c }));
+  edges.position.y = z.h / 2;
+  if (editing) {
+    const m = new THREE.Mesh(box, glass(0.16)); m.position.y = z.h / 2; g.add(m, edges);
+    if (!['boost', 'kill', 'trigger', 'goal'].includes(z.kind)) arrow(g, z, c);
+    return g;
+  }
+  if (z.kind === 'start' || z.kind === 'trigger') return g;
+  if (z.kind === 'kill') { const m = new THREE.Mesh(box, glass(0.12)); m.position.y = z.h / 2; g.add(m); return g; }
+  if (z.kind === 'boost') {
+    const r = Math.min(z.w, z.l) * 0.28, orb = new THREE.Mesh(new THREE.SphereGeometry(r, 20, 14), new THREE.MeshStandardMaterial({ color: 0xffd27a, emissive: 0xff8a00, emissiveIntensity: 1.1, transparent: true, opacity: 0.9 }));
+    orb.position.y = z.h / 2; orb.name = 'orb'; g.add(orb); return g;
+  }
+  if (z.kind === 'launch') {
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(z.l, 6, z.w), new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.5 })); pad.position.y = 4; g.add(pad); arrow(g, z, new THREE.Color('#ffffff')); return g;
+  }
+  if (z.kind === 'goal') { const m = new THREE.Mesh(box, glass(0.22)); m.position.y = z.h / 2; g.add(m, edges); return g; }
+  // gates: checkpoint, finish, teleport
+  const t = 28, mat = new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.7 }); mat.name = 'gate';
+  for (const s of [-1, 1]) { const post = new THREE.Mesh(new THREE.BoxGeometry(t, z.h, t), mat); post.position.set(0, z.h / 2, (s * z.w) / 2); g.add(post); }
+  const bar = new THREE.Mesh(new THREE.BoxGeometry(t, t, z.w + t), mat); bar.position.y = z.h; g.add(bar);
+  const sheet = new THREE.Mesh(new THREE.PlaneGeometry(z.w, z.h), glass(z.kind === 'teleport' ? 0.4 : 0.1)); sheet.rotation.y = Math.PI / 2; sheet.position.y = z.h / 2; sheet.name = 'sheet'; g.add(sheet);
+  return g;
+}
+function arrow(g: THREE.Group, z: Zone, color: THREE.Color) {
+  const a = z.kind === 'launch' ? (z.angle! * Math.PI) / 180 : 0, len = z.kind === 'launch' ? 150 + z.power! * 0.15 : Math.max(120, Math.min(z.l, 400));
+  const h = new THREE.ArrowHelper(new THREE.Vector3(Math.cos(a), Math.sin(a), 0), new THREE.Vector3(0, 14, 0), len, color, 70, 50); g.add(h);
+}
+
+const SKIES = {
+  night: { top: 0x060b18, mid: 0x14233f, low: 0x2b3f63, fog: 0x14233f, hemi: [0xcfe3ff, 0x26303f, 0.9], sun: [0xffffff, 1.5] },
+  day: { top: 0x2f7fd6, mid: 0x86bdf0, low: 0xdcecf9, fog: 0xb9d7f2, hemi: [0xe8f3ff, 0x6f7f78, 0.8], sun: [0xfff4e0, 1.9] },
+  sunset: { top: 0x27264f, mid: 0xc0566b, low: 0xffb26b, fog: 0xc47a72, hemi: [0xffd9c2, 0x4a3a55, 0.75], sun: [0xffcf9a, 1.7] },
+} as const;
+
+export class MapView {
+  readonly group = new THREE.Group();
+  nodes: MapNode[] = [];
+  private movers: { node: THREE.Group; p: Piece; m: Motion; q: THREE.Quaternion }[] = [];
+  private zones: Zone[] = [];
+  private sky: THREE.Mesh;
+  private skyMat: THREE.ShaderMaterial;
+  private scene: THREE.Scene; private hemi: THREE.HemisphereLight; private sun: THREE.DirectionalLight;
+  open = false; shadows = false;
+
+  constructor(scene: THREE.Scene, hemi: THREE.HemisphereLight, sun: THREE.DirectionalLight) {
+    this.scene = scene; this.hemi = hemi; this.sun = sun;
+    this.skyMat = new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false, uniforms: { top: { value: new THREE.Color() }, mid: { value: new THREE.Color() }, low: { value: new THREE.Color() } },
+      vertexShader: 'varying vec3 d; void main(){ d = position; vec4 p = projectionMatrix * mat4(mat3(modelViewMatrix)) * vec4(position, 1.0); gl_Position = p.xyww; }',
+      fragmentShader: 'varying vec3 d; uniform vec3 top, mid, low; void main(){ float y = normalize(d).y; vec3 c = y > 0.0 ? mix(low, mix(mid, top, smoothstep(0.15, 0.8, y)), smoothstep(0.0, 0.3, y)) : mix(low, mid, smoothstep(0.0, -0.5, y)); gl_FragColor = vec4(c, 1.0);\n#include <colorspace_fragment>\n}' });
+    this.sky = new THREE.Mesh(new THREE.SphereGeometry(100, 32, 20), this.skyMat); this.sky.frustumCulled = false; this.sky.renderOrder = -10;
+    scene.add(this.sky, this.group);
+    sun.shadow.mapSize.set(2048, 2048); const c = sun.shadow.camera; c.left = c.bottom = -1800; c.right = c.top = 1800; c.near = 100; c.far = 12000; sun.shadow.bias = -0.0005; sun.shadow.normalBias = 4;
+    scene.add(sun.target);
+  }
+
+  set(pieces: Piece[], zones: Zone[], map: MapInfo, editing: boolean) {
+    this.clear();
+    this.zones = zones; this.open = map.base === 'open'; this.shadows = this.open || pieces.length > 0;
+    const s = SKIES[map.sky]; (['top', 'mid', 'low'] as const).forEach((k) => this.skyMat.uniforms[k].value.set(s[k]));
+    const fog = this.scene.fog as THREE.Fog; fog.color.set(s.fog); fog.near = this.open ? 14000 : 9000; fog.far = this.open ? 45000 : 20000;
+    this.hemi.color.set(s.hemi[0]); this.hemi.groundColor.set(s.hemi[1]); this.hemi.intensity = s.hemi[2] * (this.open ? 1 : 1.7); this.sun.color.set(s.sun[0]); this.sun.intensity = s.sun[1];
+    this.sun.castShadow = this.shadows;
+    pieces.forEach((p, index) => {
+      const node = new THREE.Group(); toThree(p.x, p.y, p.z, node.position); node.quaternion.copy(pieceQuat(p));
+      if (p.kind === 'mesh') {
+        const src = p.asset ? assetObject(p.asset) : null;
+        if (src) { const o = src.clone(true), size = o.userData.size ?? new THREE.Box3().setFromObject(src).getSize(new THREE.Vector3()); src.userData.size = size; o.scale.set(p.w / (size.x || 1), p.h / (size.y || 1), p.l / (size.z || 1)); node.add(o); }
+        else node.add(new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(p.w, p.h, p.l)), new THREE.LineBasicMaterial({ color: 0xf87171 }))); // file not loaded
+      } else {
+        const m = new THREE.Mesh(geometryFor(p), gridMaterial(p.color ?? DEFAULT_COLOR[p.kind])); m.castShadow = m.receiveShadow = true; m.userData.own = true;
+        if (p.ghost) { const mt = m.material as THREE.MeshStandardMaterial; mt.transparent = true; mt.opacity = 0.35; m.castShadow = false; }
+        node.add(m);
+      }
+      this.add(node, 'piece', index);
+      if (isMoving(p)) this.movers.push({ node, p, m: motionOf(p), q: node.quaternion.clone() });
+    });
+    zones.forEach((z, index) => { const node = zoneObject(z, editing); toThree(z.x, z.y, z.z, node.position); node.rotation.y = (-z.rot * Math.PI) / 180; node.traverse((n) => { n.userData.own = true; }); this.add(node, 'zone', index); });
+    this.group.updateMatrixWorld(true);
+  }
+  private add(obj: THREE.Group, type: 'piece' | 'zone', index: number) { obj.userData.node = { type, index }; this.nodes.push({ obj, type, index }); this.group.add(obj); }
+
+  /** Pose movers for a (fractional) tick and light up the next checkpoint. */
+  update(tick: number, focus: THREE.Vector3, eye: THREE.Vector3, course: { next: Zone | null; recharge: number[] } | null) {
+    this.sky.position.copy(eye);
+    for (const { node, p, m, q } of this.movers) {
+      const { offset, angle } = motionPose(m, tick);
+      toThree(p.x + offset[0], p.y + offset[1], p.z + offset[2], node.position);
+      // swapping y and z mirrors the axes, so the turn direction flips
+      node.quaternion.setFromAxisAngle(toThree(m.axis[0], m.axis[1], m.axis[2]), -angle).multiply(q);
+    }
+    if (this.shadows) { this.sun.target.position.copy(focus); this.sun.position.set(focus.x + 300, focus.y + 6000, focus.z + 200); }
+    if (course) for (const n of this.nodes) if (n.type === 'zone') {
+      const z = this.zones[n.index]; if (!z) continue;
+      if (z.kind === 'boost') { const o = n.obj.getObjectByName('orb'); if (o) o.visible = !course.recharge[n.index]; }
+      if (z.kind === 'checkpoint' || z.kind === 'finish') {
+        const on = z === course.next, sheet = n.obj.getObjectByName('sheet') as THREE.Mesh | undefined;
+        if (sheet) (sheet.material as THREE.MeshBasicMaterial).opacity = on ? 0.32 : 0.04;
+        const post = n.obj.children[0] as THREE.Mesh | undefined; if (post) (post.material as THREE.MeshStandardMaterial).emissiveIntensity = on ? 1.3 : 0.12;
+      }
+    }
+  }
+  private clear() {
+    this.group.traverse((n) => { if (n.userData.own) { const m = n as THREE.Mesh; m.geometry?.dispose(); const mt = m.material; if (mt) (Array.isArray(mt) ? mt : [mt]).forEach((q) => q.dispose()); } });
+    this.group.clear(); this.nodes = []; this.movers = [];
+  }
+}
