@@ -1,0 +1,112 @@
+{
+ "pivot": {
+  "wheel_radius": 12.5,
+  "wheel_width": 10.0,
+  "front": {
+   "cx": 39.5,
+   "cy": 13.82,
+   "r": 12.35,
+   "fender": 46.78,
+   "top": 28.5,
+   "lr_diff_x": 0.0
+  },
+  "back": {
+   "cx": -38.48,
+   "cy": 14.28,
+   "r": 12.04,
+   "fender": 46.78,
+   "top": 28.49,
+   "lr_diff_x": 0.0
+  },
+  "body_min_y": 3.4,
+  "halfwidth": 46.78
+ },
+ "slab": {
+  "wheel_radius": 13.0,
+  "wheel_width": 10.5,
+  "front": {
+   "cx": 44.23,
+   "cy": 15.18,
+   "r": 12.29,
+   "fender": 47.87,
+   "top": 29.5,
+   "lr_diff_x": 0.0
+  },
+  "back": {
+   "cx": -43.12,
+   "cy": 15.29,
+   "r": 12.25,
+   "fender": 47.87,
+   "top": 29.48,
+   "lr_diff_x": 0.0
+  },
+  "body_min_y": 3.4,
+  "halfwidth": 47.87
+ },
+ "blade": {
+  "wheel_radius": 12.0,
+  "wheel_width": 11.0,
+  "front": {
+   "cx": 46.96,
+   "cy": 12.13,
+   "r": 11.37,
+   "fender": 48.96,
+   "top": 25.94,
+   "lr_diff_x": 0.0
+  },
+  "back": {
+   "cx": -46.02,
+   "cy": 12.61,
+   "r": 11.07,
+   "fender": 48.96,
+   "top": 25.87,
+   "lr_diff_x": 0.0
+  },
+  "body_min_y": 3.4,
+  "halfwidth": 48.96
+ },
+ "arrow": {
+  "wheel_radius": 12.5,
+  "wheel_width": 10.0,
+  "front": {
+   "cx": 47.63,
+   "cy": 13.75,
+   "r": 11.21,
+   "fender": 45.15,
+   "top": 26.96,
+   "lr_diff_x": 0.0
+  },
+  "back": {
+   "cx": -46.71,
+   "cy": 13.46,
+   "r": 11.36,
+   "fender": 45.15,
+   "top": 27.0,
+   "lr_diff_x": 0.0
+  },
+  "body_min_y": 3.4,
+  "halfwidth": 45.15
+ },
+ "brick": {
+  "wheel_radius": 14.0,
+  "wheel_width": 11.0,
+  "front": {
+   "cx": 38.25,
+   "cy": 16.53,
+   "r": 13.05,
+   "fender": 47.33,
+   "top": 31.43,
+   "lr_diff_x": 0.05
+  },
+  "back": {
+   "cx": -36.96,
+   "cy": 16.61,
+   "r": 13.03,
+   "fender": 47.33,
+   "top": 31.49,
+   "lr_diff_x": 0.0
+  },
+  "body_min_y": 3.4,
+  "halfwidth": 48.5
+ }
+}

@@ -1,0 +1,37 @@
+{
+ "pivot": {
+  "front": 39.5,
+  "back": -38.48,
+  "wheelZ": 39.99,
+  "wheelRadius": 12.5,
+  "rest": 16.96
+ },
+ "slab": {
+  "front": 44.23,
+  "back": -43.12,
+  "wheelZ": 40.74,
+  "wheelRadius": 13.0,
+  "rest": 17.04
+ },
+ "blade": {
+  "front": 46.96,
+  "back": -46.02,
+  "wheelZ": 42.28,
+  "wheelRadius": 12.0,
+  "rest": 18.55
+ },
+ "arrow": {
+  "front": 47.63,
+  "back": -46.71,
+  "wheelZ": 38.9,
+  "wheelRadius": 12.5,
+  "rest": 18.36
+ },
+ "brick": {
+  "front": 38.25,
+  "back": -36.96,
+  "wheelZ": 39.92,
+  "wheelRadius": 14.0,
+  "rest": 18.69
+ }
+}

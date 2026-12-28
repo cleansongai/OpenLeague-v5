@@ -6,9 +6,19 @@ import { SHADES, ACCENTS, RIMS, FLAMES, BODIES, type BodyId, type CarStyle } fro
 
 // ---------- modelled cars (web/assets/cars, converted from the source STLs in assets/source/cars) ----------
 // GLBs are already in car space: uu, +x forward, +y up, +z right; body origin on the ground under its centre.
-const ARCHES: Record<string, { front: number; back: number }> = {
-  arrow: { front: 47.3, back: -46.9 }, blade: { front: 47.2, back: -46.0 }, brick: { front: 38.1, back: -37.0 },
-  pivot: { front: 39.7, back: -38.7 }, slab: { front: 44.1, back: -43.5 },
+// Measured from the full-detail source STLs (assets/source/cars/fit.py):
+//   front/back  arch centres along x (circle fit to each wheel opening, both sides agree within 0.05 uu)
+//   wheelZ      lateral wheel centre: the middle of the wheel well, between its inner liner and the fender
+//               (every tyre clears both by 1.2-1.9 uu)
+//   wheelRadius the designed wheel radius (hub sits this high, tyre on the ground)
+//   rest        the car origin's rest height for the body's hitbox class, measured in the sim, so the
+//               body's ground line lands exactly on the arena floor
+const CAR_FIT: Record<string, { front: number; back: number; wheelZ: number; wheelRadius: number; rest: number }> = {
+  pivot: { front: 39.5, back: -38.48, wheelZ: 39.99, wheelRadius: 12.5, rest: 16.96 },
+  slab: { front: 44.23, back: -43.12, wheelZ: 40.74, wheelRadius: 13.0, rest: 17.04 },
+  blade: { front: 46.96, back: -46.02, wheelZ: 42.28, wheelRadius: 12.0, rest: 18.55 },
+  arrow: { front: 47.63, back: -46.71, wheelZ: 38.9, wheelRadius: 12.5, rest: 18.36 },
+  brick: { front: 38.25, back: -36.96, wheelZ: 39.92, wheelRadius: 14.0, rest: 18.69 },
 };
 interface CarAsset { body: THREE.BufferGeometry; rim: THREE.BufferGeometry; tire: THREE.BufferGeometry; wheelRadius: number; }
 const assetCache = new Map<string, Promise<CarAsset>>();
@@ -302,30 +312,30 @@ export class CarModel {
       .catch((e) => console.warn(`Car model ${model} failed to load; keeping the placeholder`, e));
   }
 
-  /** Swap the placeholder for the modelled body and wheels. */
+  /** Swap the placeholder for the modelled body and wheels (placement from CAR_FIT). */
   private applyAsset(name: string, a: CarAsset, st: ResolvedStyle) {
-    const hb = this.hb, restZ = 17;
-    const fx = hb.frontWheel.offset[0], bx = hb.backWheel.offset[0];
-    const mid = (fx + bx) / 2;                        // centre the body on the physics axles
+    const hb = this.hb, fit = CAR_FIT[name];
+    if (!fit) return;
+    const ground = -fit.rest;                               // arena floor in car space
+    // Line the model's arches up with the physics axles (centre to centre)
+    const axleMid = (hb.frontWheel.offset[0] + hb.backWheel.offset[0]) / 2;
+    const bodyX = axleMid - (fit.front + fit.back) / 2;
     const paint = new THREE.MeshStandardMaterial({ color: st.paint, metalness: 0.4, roughness: 0.32 });
     const body = new THREE.Mesh(a.body, paint);
-    body.position.set(mid, -restZ, 0);
+    body.position.set(bodyX, ground, 0);
     body.castShadow = true;
     this.root.add(body);
     this.body.visible = false;
     for (const h of this.wheelHolders) h.visible = false;
-    // Wheels go in the model's own arches, sized to the physics wheel radius of each axle
-    const arch = ARCHES[name] ?? { front: fx - mid, back: bx - mid };
     const tireMat = new THREE.MeshStandardMaterial({ color: 0x15161a, roughness: 0.92 });
     const rimMat = new THREE.MeshStandardMaterial({ color: st.rim, metalness: 0.75, roughness: 0.3 });
-    const track = Math.max(hb.frontWheel.offset[1], hb.backWheel.offset[1]) + 2;
-    for (const [ax, wp] of [[arch.front, hb.frontWheel], [arch.back, hb.backWheel]] as const) {
-      const k = wp.radius / a.wheelRadius;
+    const k = fit.wheelRadius / a.wheelRadius;              // ~1: wheels keep their designed size
+    for (const ax of [fit.front, fit.back]) {
       for (const side of [1, -1]) {
         const g = new THREE.Group();
-        g.position.set(mid + ax, wp.radius - restZ + 1, side * track);
+        g.position.set(bodyX + ax, ground + fit.wheelRadius, side * fit.wheelZ);
         const spin = new THREE.Group(); g.add(spin);
-        spin.scale.set(k, k, k * side);                // mirror the left side so its rim faces out
+        spin.scale.set(k, k, k * side);                     // mirror the left side so its rim faces out
         spin.add(new THREE.Mesh(a.tire, tireMat), new THREE.Mesh(a.rim, rimMat));
         spin.traverse((n) => { (n as THREE.Mesh).castShadow = true; });
         this.root.add(g);
