@@ -1,0 +1,89 @@
+// Player settings: garage loadout, camera, bindings, toggles. Saved in this browser only (localStorage).
+import { DEFAULT_CAMERA, type CameraSettings } from './camera.ts';
+
+export type BodyId = 'striker' | 'lancer' | 'blade' | 'dart' | 'hybrid' | 'brick';
+
+/** Original OpenLeague bodies, one per community hitbox preset (the preset decides the physics). */
+export const BODIES: { id: BodyId; name: string; hitbox: number; blurb: string }[] = [
+  { id: 'striker', name: 'Striker', hitbox: 0, blurb: 'Balanced all-rounder' },
+  { id: 'lancer', name: 'Lancer', hitbox: 1, blurb: 'Long and low' },
+  { id: 'blade', name: 'Blade', hitbox: 2, blurb: 'Flat and wide' },
+  { id: 'dart', name: 'Dart', hitbox: 3, blurb: 'Sharp wedge nose' },
+  { id: 'hybrid', name: 'Hybrid', hitbox: 4, blurb: 'Between Striker and Lancer' },
+  { id: 'brick', name: 'Brick', hitbox: 5, blurb: 'Tall and boxy' },
+];
+
+export const SHADES = [
+  { name: 'Classic', blue: '#2f7cf6', orange: '#ff8a1c' },
+  { name: 'Deep', blue: '#1c48c9', orange: '#e2541a' },
+  { name: 'Bright', blue: '#28b4f5', orange: '#ffb01c' },
+  { name: 'Metal', blue: '#5b78b8', orange: '#c98a4f' },
+];
+export const ACCENTS = ['#ffffff', '#15181f', '#e8e04a', '#e0364f', '#3ddc84', '#b06bff'];
+export const RIMS = [
+  { name: 'Silver', color: '#c9ced6', spokes: 6 },
+  { name: 'Black', color: '#22252c', spokes: 5 },
+  { name: 'Gold', color: '#d9a23a', spokes: 8 },
+  { name: 'Accent', color: 'accent', spokes: 4 },
+];
+export const FLAMES = [
+  { name: 'Fire', outer: '#ff5a1f', core: '#fff3c4' },
+  { name: 'Plasma', outer: '#3d7bff', core: '#d9e8ff' },
+  { name: 'Toxic', outer: '#39d353', core: '#eaffd9' },
+  { name: 'Violet', outer: '#a24dff', core: '#f3e6ff' },
+];
+export const DECALS = ['Stripe', 'Twin stripes', 'None'] as const;
+
+export interface CarStyle { body: BodyId; shade: number; accent: number; rims: number; flame: number; decal: number; }
+
+export const ACTIONS = [
+  ['forward', 'Drive forward'], ['back', 'Reverse'], ['left', 'Steer left'], ['right', 'Steer right'],
+  ['jump', 'Jump'], ['boost', 'Boost'], ['slide', 'Powerslide / air roll'], ['rollLeft', 'Air roll left'], ['rollRight', 'Air roll right'],
+  ['ballCam', 'Ball cam'], ['reset', 'Reset'], ['kickoff', 'Kickoff'], ['pause', 'Pause / rewind'], ['pop', 'Pop ball'],
+] as const;
+export type ActionId = typeof ACTIONS[number][0];
+
+export interface Settings {
+  car: CarStyle;
+  camera: CameraSettings;
+  keys: Partial<Record<ActionId, string>>; // overrides of the primary key for an action
+  ballCam: boolean; unlimitedBoost: boolean; bot: boolean; prediction: boolean;
+}
+
+export const DEFAULT_SETTINGS: Settings = {
+  car: { body: 'striker', shade: 0, accent: 0, rims: 0, flame: 0, decal: 0 },
+  camera: { ...DEFAULT_CAMERA },
+  keys: {},
+  ballCam: true, unlimitedBoost: true, bot: false, prediction: true,
+};
+
+const STORE = 'openleague.settings.v1';
+
+export function loadSettings(extra: Partial<Settings> = {}): Settings {
+  let saved: Partial<Settings> = {};
+  try { saved = JSON.parse(localStorage.getItem(STORE) ?? '{}'); } catch { /* storage unavailable */ }
+  const merged = { ...DEFAULT_SETTINGS, ...saved, ...extra };
+  return {
+    ...merged,
+    car: { ...DEFAULT_SETTINGS.car, ...saved.car, ...extra.car },
+    camera: { ...DEFAULT_SETTINGS.camera, ...saved.camera, ...extra.camera },
+    keys: { ...saved.keys, ...extra.keys },
+  };
+}
+
+export function saveSettings(s: Settings) {
+  try { localStorage.setItem(STORE, JSON.stringify(s)); } catch { /* storage unavailable: settings last this session */ }
+}
+
+export const hitboxOf = (body: BodyId) => BODIES.find((b) => b.id === body)?.hitbox ?? 0;
+
+const KEY_NAMES: Record<string, string> = {
+  Space: 'Space', ShiftLeft: 'Shift', ShiftRight: 'Right Shift', ControlLeft: 'Ctrl', ControlRight: 'Right Ctrl',
+  AltLeft: 'Alt', AltRight: 'Right Alt', BracketLeft: '[', BracketRight: ']', Comma: ',', Period: '.', Slash: '/',
+  ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Enter: 'Enter', Tab: 'Tab', Backquote: '`',
+  Semicolon: ';', Quote: "'", Minus: '-', Equal: '=', Backslash: '\\',
+};
+/** Readable name for a KeyboardEvent.code */
+export function keyLabel(code: string) {
+  return KEY_NAMES[code] ?? code.replace(/^Key|^Digit|^Numpad/, '');
+}

@@ -1,10 +1,12 @@
 // Freeplay: the 120 Hz fixed-step loop, rewind (snapshots + recorded inputs), ball prediction, an optional
 // ball-chasing bot, goals and resets. Rendering and input live in their own modules.
-import { Hitbox, Team, EventType, TICK_RATE } from '../sim/openleague-sim.ts';
+import { Team, EventType, TICK_RATE } from '../sim/openleague-sim.ts';
 import type { OpenLeagueSim, Arena, SimState, Input } from '../sim/openleague-sim.ts';
-import { Controls, toSimInput, type Actions } from './input.ts';
+import { Controls, toSimInput, applyBindings, type Actions } from './input.ts';
 import { ChaseCamera, toThree } from './camera.ts';
-import { World } from './render.ts';
+import { World, resolveStyle } from './render.ts';
+import { Menu, type Change } from './menu.ts';
+import { saveSettings, hitboxOf, DEFAULT_SETTINGS, type Settings } from './settings.ts';
 import { Hud } from './hud.ts';
 
 const DT = 1 / TICK_RATE;
@@ -15,10 +17,11 @@ const PREDICT_EVERY = 6;               // recompute 20x a second
 
 interface Frame { inputs: Map<number, Input>; }
 
-export interface Settings { ballCam: boolean; unlimitedBoost: boolean; bot: boolean; prediction: boolean; }
 
 export class Game {
   private arena!: Arena;
+  private arenaHitbox = 0;
+  private arenaUnlimited = true;
   private predictor!: Arena;
   private playerId = 0;
   private botId = 0;
@@ -45,16 +48,26 @@ export class Game {
   private hud: Hud;
   private ballRadius: number;
   settings: Settings;
+  private menu: Menu;
+  private botBody = hitboxOf('lancer');
 
-  constructor(private sim: OpenLeagueSim, private canvas: HTMLCanvasElement, hudRoot: HTMLElement, saved: Partial<Settings> = {}) {
-    this.settings = { ballCam: true, unlimitedBoost: true, bot: false, prediction: true, ...saved };
+  constructor(private sim: OpenLeagueSim, private canvas: HTMLCanvasElement, hudRoot: HTMLElement, menuRoot: HTMLElement, settings: Settings) {
+    this.settings = settings;
+    applyBindings(settings.keys);
     this.controls = new Controls(canvas);
+    this.menu = new Menu(menuRoot, sim, settings, this.controls, (what) => this.onSettings(what));
+    addEventListener('keydown', (e) => {
+      if (e.code === 'Escape' && !e.repeat) { e.preventDefault(); this.menu.toggle(); if (!this.menu.open) this.canvas.focus(); }
+    });
+    (hudRoot.querySelector('#menu-btn') as HTMLButtonElement | null)?.addEventListener('click', () => this.menu.toggle(true));
     this.hud = new Hud(hudRoot);
     this.ballRadius = sim.defaultConfig().ballRadius;
     this.newArena();
     this.world = new World(canvas, sim.arenaMesh(), this.arena.pads(), this.ballRadius,
-      (_team, id) => sim.hitbox(id === this.botId ? Hitbox.Dominus : Hitbox.Octane));
+      (_team, id) => sim.hitbox(id === this.botId ? this.botBody : hitboxOf(this.settings.car.body)),
+      (team, id) => resolveStyle(id === this.botId ? { ...DEFAULT_SETTINGS.car, body: 'lancer' } : this.settings.car, team));
     this.cam.ballCam = this.settings.ballCam;
+    this.cam.settings = this.settings.camera;
     const ro = new ResizeObserver(() => this.resize());
     ro.observe(canvas);
     this.resize();
@@ -63,9 +76,11 @@ export class Game {
   private newArena() {
     this.arena?.destroy();
     const cfg = this.settings.unlimitedBoost ? { boostUsedPerSecond: 0 } : {};
+    this.arenaUnlimited = this.settings.unlimitedBoost;
     this.arena = this.sim.createArena(cfg);
-    this.playerId = this.arena.addCar(Hitbox.Octane, Team.Blue);
-    this.botId = this.settings.bot ? this.arena.addCar(Hitbox.Dominus, Team.Orange) : 0;
+    this.playerId = this.arena.addCar(hitboxOf(this.settings.car.body), Team.Blue);
+    this.botId = this.settings.bot ? this.arena.addCar(this.botBody, Team.Orange) : 0;
+    this.arenaHitbox = hitboxOf(this.settings.car.body);
     if (!this.predictor) this.predictor = this.sim.createArena(); // ball-only arena for prediction
     this.kickoff();
   }
@@ -104,7 +119,22 @@ export class Game {
     requestAnimationFrame(loop);
   }
 
-  getSaved(): Settings { return { ...this.settings }; }
+  getSaved(): Settings { return this.settings; }
+
+  private onSettings(what: Change) {
+    const s = this.settings;
+    if (what === 'car' && hitboxOf(s.car.body) !== this.arenaHitbox) this.newArena();
+    if (what === 'camera') { this.cam.settings = s.camera; this.resize(); }
+    if (what === 'keys') applyBindings(s.keys);
+    if (what === 'game') {
+      this.cam.ballCam = s.ballCam;
+      if (!s.prediction) this.world.setPrediction(null);
+      const wantBot = s.bot !== (this.botId !== 0);
+      const boostCfg = this.arenaUnlimited !== s.unlimitedBoost;
+      if (wantBot || boostCfg) this.newArena();
+    }
+    saveSettings(s);
+  }
 
   // ---------------- per frame ----------------
   private frame(dt: number) {
@@ -112,7 +142,9 @@ export class Game {
     const a = this.controls.read();
     this.handleButtons(a);
 
-    if (this.paused) {
+    if (this.menu.open) {
+      // frozen while the menu is open
+    } else if (this.paused) {
       const step = Math.max(1, Math.round(dt * TICK_RATE * 2)); // scrub at 2x speed while held
       if (a.scrubBack) this.scrubTo(this.scrubTick - step);
       if (a.scrubFwd) this.scrubTo(this.scrubTick + step);
@@ -125,13 +157,13 @@ export class Game {
   }
 
   private handleButtons(a: Actions) {
-    if (a.ballCamToggle) { this.cam.ballCam = !this.cam.ballCam; this.settings.ballCam = this.cam.ballCam; this.hud.toast(this.cam.ballCam ? 'Ball cam' : 'Car cam'); }
+    if (a.ballCamToggle) { this.cam.ballCam = !this.cam.ballCam; this.settings.ballCam = this.cam.ballCam; saveSettings(this.settings); this.hud.toast(this.cam.ballCam ? 'Ball cam' : 'Car cam'); }
     if (a.help) this.hud.toggleHelp();
     if (a.reset || a.kickoff) { this.kickoff(); this.hud.toast(a.reset ? 'Reset' : 'Kickoff'); }
     if (a.pop) this.popBall();
-    if (a.prediction) { this.settings.prediction = !this.settings.prediction; if (!this.settings.prediction) this.world.setPrediction(null); this.hud.toast(`Ball prediction ${this.settings.prediction ? 'on' : 'off'}`); }
-    if (a.bot) { this.settings.bot = !this.settings.bot; this.newArena(); this.hud.toast(this.settings.bot ? 'Bot opponent on' : 'Bot opponent off'); }
-    if (a.unlimited) { this.settings.unlimitedBoost = !this.settings.unlimitedBoost; this.newArena(); this.hud.toast(`Unlimited boost ${this.settings.unlimitedBoost ? 'on' : 'off'}`); }
+    if (a.prediction) { this.settings.prediction = !this.settings.prediction; saveSettings(this.settings); if (!this.settings.prediction) this.world.setPrediction(null); this.hud.toast(`Ball prediction ${this.settings.prediction ? 'on' : 'off'}`); }
+    if (a.bot) { this.settings.bot = !this.settings.bot; saveSettings(this.settings); this.newArena(); this.hud.toast(this.settings.bot ? 'Bot opponent on' : 'Bot opponent off'); }
+    if (a.unlimited) { this.settings.unlimitedBoost = !this.settings.unlimitedBoost; saveSettings(this.settings); this.newArena(); this.hud.toast(`Unlimited boost ${this.settings.unlimitedBoost ? 'on' : 'off'}`); }
     if (a.pause) this.togglePause();
   }
 

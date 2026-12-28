@@ -68,7 +68,7 @@ _Last updated: 2026-12-28_
 
 ### Phase 2: Web client (playable freeplay) — first playable ✅ (2026-12-28)
 - [x] three.js renderer (WebGL2). WebGPU later.
-- [x] Keyboard + mouse + gamepad (standard mapping), air roll on powerslide. Rebinding menu: TODO
+- [x] Keyboard + mouse + gamepad (standard mapping), air roll on powerslide, keyboard rebinding
 - [x] Ball cam / car cam with the usual default settings (110 FOV, 270 distance, 110 height, -3°, 0.45 stiffness)
 - [x] Original car (sized from the sim hitbox), ball, arena, boost pads. No game assets.
 - [x] HUD: boost, speed, supersonic, score, toasts, controls card
@@ -76,12 +76,16 @@ _Last updated: 2026-12-28_
 - [x] Pause + rewind 30 s (snapshots + recorded inputs) and "play from here"
 - [x] Headless browser test (`web/test_browser.py`)
 - [ ] Save/load replay files from the client, replay camera
-- [ ] Camera settings menu, rebinding, hitbox choice (moves into the Phase 3 garage)
+- [x] Camera settings (FOV, distance, height, angle, stiffness)
+- [ ] Controller rebinding, deadzone setting
 - [ ] Tune the arena ramp radius and car visuals against reference footage
 
-### Phase 3: Basic garage
-- Bodies (each mapped to a hitbox preset), paint colors, decals, wheels and boost trails, all from original art
-- Loadouts saved locally; later also from mods
+### Phase 3: Basic garage ✅ first version (2026-12-28)
+- [x] 6 original bodies (Striker, Lancer, Blade, Dart, Hybrid, Brick), one per hitbox preset; the body picks the physics hitbox
+- [x] Paint shades (team colour kept), accent colour, wheels, boost flame colours, decals (stripe / twin / none)
+- [x] Live 3D turntable preview; loadout saved in the browser
+- [ ] Better canopy/body art pass, more decals, custom paint picker
+- [ ] Load garage items from mods (Phase 5 `.olmod` cars)
 
 ### Phase 4: Built-in bots
 - Rule-based bot with difficulty tiers (ball-chase → rotate/shadow → aerial attempts)

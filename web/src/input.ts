@@ -8,12 +8,19 @@ export interface Actions {
   scrubBack: boolean; scrubFwd: boolean; bot: boolean; unlimited: boolean; pop: boolean; prediction: boolean;
 }
 
-export const KEYS = {
+export const DEFAULT_KEYS: Record<string, string[]> = {
   forward: ['KeyW', 'ArrowUp'], back: ['KeyS', 'ArrowDown'], left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'],
   rollLeft: ['KeyQ'], rollRight: ['KeyE'], jump: ['Space'], boost: ['ShiftLeft', 'ShiftRight'], slide: ['ControlLeft', 'ControlRight', 'AltLeft'],
   ballCam: ['KeyC'], reset: ['KeyR'], kickoff: ['KeyT'], pause: ['KeyP'], help: ['KeyH', 'Slash'],
   scrubBack: ['BracketLeft', 'Comma'], scrubFwd: ['BracketRight', 'Period'], bot: ['KeyN'], unlimited: ['KeyU'], pop: ['KeyF'], prediction: ['KeyV'],
 };
+export let KEYS = { ...DEFAULT_KEYS };
+
+/** Apply the player's rebinds: a rebound action uses only its new key. */
+export function applyBindings(overrides: Partial<Record<string, string>>) {
+  KEYS = { ...DEFAULT_KEYS };
+  for (const [action, code] of Object.entries(overrides)) if (code && KEYS[action]) KEYS[action] = [code];
+}
 
 // Standard gamepad mapping (https://w3c.github.io/gamepad/#remapping)
 const PAD = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, BACK: 8, START: 9, DPAD_L: 14, DPAD_R: 15 };
@@ -23,10 +30,17 @@ export class Controls {
   private down = new Set<string>();
   private mouse = new Set<number>();
   private prevEdges: Record<string, boolean> = {};
+  private capture: ((code: string) => void) | null = null;
   gamepadName = '';
+  /** While true (menu open), gameplay keys are ignored. */
+  suspended = false;
+
+  /** The next key press goes to cb instead of the game (for rebinding). Escape cancels. */
+  captureNextKey(cb: (code: string | null) => void) { this.capture = (c) => cb(c === 'Escape' ? null : c); }
 
   constructor(target: HTMLElement) {
     addEventListener('keydown', (e) => {
+      if (this.capture) { e.preventDefault(); e.stopImmediatePropagation(); const cb = this.capture; this.capture = null; cb(e.code); return; }
       if (e.repeat) return;
       this.down.add(e.code);
       if (Object.values(KEYS).some((k) => k.includes(e.code))) e.preventDefault();
@@ -48,6 +62,7 @@ export class Controls {
   }
 
   read(): Actions {
+    if (this.suspended) { this.down.clear(); this.mouse.clear(); }
     const k = KEYS;
     let throttle = (this.key(k.forward) ? 1 : 0) - (this.key(k.back) ? 1 : 0);
     let steer = (this.key(k.right) ? 1 : 0) - (this.key(k.left) ? 1 : 0);

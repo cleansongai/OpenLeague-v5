@@ -66,7 +66,8 @@ kbd{font:600 12px Inter,sans-serif;color:var(--ink);background:rgba(255,255,255,
 #help{position:absolute;top:56px;right:14px;width:min(380px,calc(100vw - 28px));background:var(--panel);border-radius:12px;padding:12px 14px;pointer-events:auto;font-family:Inter,sans-serif}
 #help h2{margin:0 0 6px;font-size:16px}
 #help .keys{grid-template-columns:1fr}
-#hint{position:absolute;top:14px;right:14px;font-size:13px;color:var(--dim);background:var(--panel);padding:3px 8px;border-radius:6px}
+#hint{position:absolute;top:14px;right:14px;font-size:13px;color:var(--dim);background:var(--panel);padding:3px 8px;border-radius:6px;pointer-events:auto}
+#hint button{font:inherit;color:var(--ink);background:rgba(255,255,255,.1);border:0;border-radius:5px;padding:2px 6px;cursor:pointer}
 body[data-goal=blue] #hud{box-shadow:inset 0 0 120px rgba(47,124,246,.7)}
 body[data-goal=orange] #hud{box-shadow:inset 0 0 120px rgba(255,138,28,.7)}
 </style>
@@ -77,9 +78,39 @@ body[data-goal=orange] #hud{box-shadow:inset 0 0 120px rgba(255,138,28,.7)}
   <div id="cam"></div><div id="pad"></div>
   <div id="toast" role="status"></div>
   <div id="timeline" hidden><div id="timeline-bar"></div></div>
-  <div id="hint">H for controls</div>
+  <div id="hint">H controls · <button id="menu-btn">Esc garage &amp; settings</button></div>
   <div id="help" hidden><h2>Controls</h2><div class="keys" id="keys-help"></div></div>
 </div>
+
+<style>
+#menu{position:fixed;inset:0;display:grid;place-items:center;padding:12px;background:rgba(5,9,16,.6);backdrop-filter:blur(3px)}
+.menu-card{width:min(980px,100%);max-height:calc(100vh - 24px);overflow:auto;background:#0f1828;border:1px solid rgba(255,255,255,.08);border-radius:16px;padding:14px 16px 18px}
+.menu-card header{display:flex;gap:10px;justify-content:space-between;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+.menu-card nav{display:flex;gap:6px;flex-wrap:wrap}
+.menu-card button{font:600 14px Inter,sans-serif;color:var(--ink);background:rgba(255,255,255,.07);border:1px solid transparent;border-radius:9px;padding:9px 13px;min-height:40px;cursor:pointer}
+.menu-card button:hover{background:rgba(255,255,255,.13)}.menu-card button:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.menu-card button.on{border-color:var(--orange);background:rgba(255,138,28,.16)}
+.menu-card .close{background:var(--orange);color:#1b0f00}
+.garage{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:16px}
+@media(max-width:720px){.garage{grid-template-columns:minmax(0,1fr)}}
+.stage{position:relative;min-height:280px;border-radius:12px;background:radial-gradient(80% 80% at 50% 60%,#22324a,#0b1220)}
+#preview{position:absolute;inset:0;width:100%;height:100%}
+.bodyname{position:absolute;left:14px;bottom:12px;display:grid}.bodyname b{font-size:26px}.bodyname span{color:var(--dim);font-size:14px}
+.opts h3{margin:12px 0 6px;font:700 15px "Space Grotesk",sans-serif}.opts h3:first-child{margin-top:0}.opts small{color:var(--dim);font:400 12px Inter,sans-serif;margin-left:6px}
+.chips,.swatches{display:flex;flex-wrap:wrap;gap:6px}
+.menu-card .sw,.menu-card .sw:hover,.menu-card .sw.on{width:40px;min-height:40px;padding:0;background:var(--c);border:2px solid rgba(255,255,255,.15)}
+.menu-card .sw.on{border-color:#fff;box-shadow:0 0 0 2px var(--orange)}
+.sliders{display:grid;gap:10px;max-width:560px}
+.slider{display:grid;grid-template-columns:130px minmax(0,1fr) 46px;align-items:center;gap:10px}
+.slider input{width:100%;accent-color:var(--orange)}.slider output{text-align:end;font-variant-numeric:tabular-nums}
+.binds{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:4px 18px}
+.binds div{display:flex;justify-content:space-between;align-items:center;gap:10px;border-bottom:1px solid rgba(255,255,255,.07);padding:3px 0}
+.binds button{min-width:110px}
+.toggles{display:grid;gap:8px}.toggle{display:flex;gap:10px;align-items:center;min-height:40px;cursor:pointer}
+.toggle input{width:20px;height:20px;accent-color:var(--orange)}
+.hint{color:var(--dim);font-size:14px;margin:14px 0 0}
+</style>
+<div id="menu" hidden></div>
 
 <script>
 {
@@ -87,7 +118,7 @@ body[data-goal=orange] #hud{box-shadow:inset 0 0 120px rgba(255,138,28,.7)}
     ['Drive / reverse', 'W S'], ['Steer / yaw', 'A D'], ['Jump · flip', 'Space'], ['Boost', 'Shift or left mouse'],
     ['Powerslide · air roll', 'Ctrl'], ['Roll left / right', 'Q E'], ['Ball cam', 'C'], ['Reset / kickoff', 'R  T'],
     ['Pop the ball up', 'F'], ['Pause + rewind', 'P then [ ]'], ['Bot opponent', 'N'], ['Unlimited boost', 'U'],
-    ['Ball prediction', 'V'], ['Controls', 'H'],
+    ['Ball prediction', 'V'], ['Garage · settings', 'Esc'], ['Controls', 'H'],
   ];
   const html = rows.map(([a, k]) => `<div><span>${a}</span><span>${k.split(' or ').map(x => `<kbd>${x}</kbd>`).join(' or ')}</span></div>`).join('');
   document.getElementById('keys-intro').innerHTML = html;

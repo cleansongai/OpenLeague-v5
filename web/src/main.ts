@@ -1,6 +1,7 @@
 // Boot: download the sim (with progress), then start freeplay on the first click.
 import { OpenLeagueSim } from '../sim/openleague-sim.ts';
-import { Game, type Settings } from './game.ts';
+import { Game } from './game.ts';
+import { loadSettings, type Settings } from './settings.ts';
 
 const $ = (id: string) => document.getElementById(id)!;
 const status = $('status'), bar = $('load-bar'), start = $('start') as HTMLButtonElement;
@@ -37,7 +38,7 @@ async function boot() {
       start.addEventListener('click', () => {
         $('intro').hidden = true;
         const canvas = $('view') as HTMLCanvasElement;
-        const game = new Game(sim, canvas, $('hud'), saved);
+        const game = new Game(sim, canvas, $('hud'), $('menu'), loadSettings(saved));
         hot?.snapshot(() => ({ settings: game.getSaved() }));
         (window as unknown as { openleague: unknown }).openleague = { sim, game }; // for the console and modders
         game.start();

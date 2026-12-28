@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import type { HitboxInfo, PadInfo, SimState, Body } from '../sim/openleague-sim.ts';
 import { toThree } from './camera.ts';
+import { SHADES, ACCENTS, RIMS, FLAMES, type BodyId, type CarStyle } from './settings.ts';
 
 export const TEAM_COLORS = [0x2f7cf6, 0xff8a1c];
 const ARENA = { x: 4096, y: 5120, h: 2048, corner: 8064, goalW: 892.755, goalH: 642.775, goalBack: 5990 };
@@ -121,7 +122,31 @@ function makeArena(arenaTris: Float32Array): THREE.Group {
   return g;
 }
 
-// ---------- car (original low-poly design, sized from the sim hitbox) ----------
+// ---------- car (original low-poly designs, sized from the sim hitbox) ----------
+type P = [number, number]; // side profile points (x forward, y up) in 0..1 of length/height, from the back-bottom
+
+/** Original body profiles. Each is drawn over its hitbox; the hitbox (not the art) decides the physics. */
+const PROFILES: Record<BodyId, { pts: P[]; canopy: [number, number, number, number]; wing: boolean }> = {
+  // canopy: [x centre, length, height, tilt] as fractions of hitbox length/height
+  striker: { pts: [[0, .1], [.97, .1], [1, .35], [.72, .62], [.48, 1.15], [.2, 1.1], [0, .9]], canopy: [.44, .3, .32, -.12], wing: true },
+  lancer: { pts: [[0, .12], [.98, .12], [1, .32], [.66, .55], [.42, 1.05], [.12, 1.0], [0, .78]], canopy: [.36, .32, .28, -.08], wing: true },
+  blade: { pts: [[0, .15], [.99, .15], [1, .3], [.6, .55], [.4, .82], [.12, .8], [0, .6]], canopy: [.36, .28, .2, -.05], wing: false },
+  dart: { pts: [[0, .1], [.9, .1], [1, .18], [.6, .7], [.35, 1.12], [.08, 1.18], [0, 1.0]], canopy: [.38, .3, .3, -.2], wing: true },
+  hybrid: { pts: [[0, .1], [.97, .1], [1, .34], [.7, .58], [.45, 1.1], [.16, 1.06], [0, .85]], canopy: [.4, .3, .3, -.1], wing: true },
+  brick: { pts: [[0, .08], [.95, .08], [1, .5], [.86, .75], [.7, 1.2], [.06, 1.2], [0, 1.0]], canopy: [.52, .34, .34, -.06], wing: false },
+};
+
+export interface ResolvedStyle { body: BodyId; paint: string; accent: string; rim: string; spokes: number; flameOuter: string; flameCore: string; decal: number; }
+
+export function resolveStyle(style: CarStyle, team: number): ResolvedStyle {
+  const shade = SHADES[style.shade] ?? SHADES[0];
+  const accent = ACCENTS[style.accent] ?? ACCENTS[0];
+  const rims = RIMS[style.rims] ?? RIMS[0];
+  const flame = FLAMES[style.flame] ?? FLAMES[0];
+  return { body: style.body, paint: team === 0 ? shade.blue : shade.orange, accent, rim: rims.color === 'accent' ? accent : rims.color,
+    spokes: rims.spokes, flameOuter: flame.outer, flameCore: flame.core, decal: style.decal };
+}
+
 export class CarModel {
   readonly root = new THREE.Group();
   private wheels: THREE.Mesh[] = [];
@@ -129,39 +154,64 @@ export class CarModel {
   private wheelSpin = 0;
   private shadow: THREE.Mesh;
 
-  constructor(hb: HitboxInfo, team: number, scene: THREE.Scene) {
+  constructor(hb: HitboxInfo, st: ResolvedStyle, private scene: THREE.Object3D) {
     const [L, W, H] = hb.size, [ox, , oz] = hb.offset;
-    const color = new THREE.Color(TEAM_COLORS[team]);
+    const prof = PROFILES[st.body] ?? PROFILES.striker;
     const body = new THREE.Group(); this.root.add(body);
-    // Side profile (x forward, y up), extruded across the width
-    const back = ox - L / 2, front = ox + L / 2, bot = oz - H / 2, top = oz + H / 2;
-    const prof = new THREE.Shape();
-    prof.moveTo(back, bot + 4); prof.lineTo(front - 6, bot + 4); prof.lineTo(front, bot + H * 0.35);
-    prof.lineTo(front - L * 0.28, bot + H * 0.62); prof.lineTo(ox - L * 0.02, top + 6); prof.lineTo(back + L * 0.2, top + 4);
-    prof.lineTo(back, top - 4); prof.closePath();
-    const bodyGeo = new THREE.ExtrudeGeometry(prof, { depth: W * 0.88, bevelEnabled: true, bevelSize: 3, bevelThickness: 3, bevelSegments: 2 });
+    const back = ox - L / 2, bot = oz - H / 2;
+    const at = (fx: number, fy: number): P => [back + fx * L, bot + fy * H];
+    const shape = new THREE.Shape();
+    prof.pts.forEach(([fx, fy], i) => { const [x, y] = at(fx, fy); if (i) shape.lineTo(x, y); else shape.moveTo(x, y); });
+    shape.closePath();
+    const bodyGeo = new THREE.ExtrudeGeometry(shape, { depth: W * 0.88, bevelEnabled: true, bevelSize: 3, bevelThickness: 3, bevelSegments: 2 });
     bodyGeo.translate(0, 0, -W * 0.44);
-    const paint = new THREE.MeshStandardMaterial({ color, metalness: 0.35, roughness: 0.35 });
+    const paint = new THREE.MeshStandardMaterial({ color: st.paint, metalness: 0.35, roughness: 0.35 });
     const bodyMesh = new THREE.Mesh(bodyGeo, paint); bodyMesh.castShadow = true; body.add(bodyMesh);
-    // Canopy
-    const glass = new THREE.Mesh(new THREE.BoxGeometry(L * 0.3, H * 0.32, W * 0.62), new THREE.MeshStandardMaterial({ color: 0x0b1020, metalness: 0.6, roughness: 0.15 }));
-    glass.position.set(ox - L * 0.06, top + 2, 0); glass.rotation.z = -0.12; body.add(glass);
-    // Stripe + spoiler
-    const dark = new THREE.MeshStandardMaterial({ color: 0x15181f, roughness: 0.6 });
-    const stripe = new THREE.Mesh(new THREE.BoxGeometry(L * 0.86, 1.5, W * 0.12), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4 }));
-    stripe.position.set(ox, top + 5.5, 0); stripe.rotation.z = -0.05; body.add(stripe);
-    const wing = new THREE.Mesh(new THREE.BoxGeometry(10, 3, W * 0.95), dark); wing.position.set(back + 6, top + 12, 0); body.add(wing);
-    for (const sz of [-1, 1]) { const strut = new THREE.Mesh(new THREE.BoxGeometry(4, 10, 3), dark); strut.position.set(back + 8, top + 5, sz * W * 0.3); body.add(strut); }
+    // Height of the body's top surface at fraction fx of the length (walks the upper edges of the profile)
+    const pts = prof.pts;
+    const topAt = (fx: number) => {
+      let best = 0;
+      for (let i = 2; i < pts.length; i++) {
+        const [x0, y0] = pts[i - 1], [x1, y1] = pts[i];
+        const lo = Math.min(x0, x1), hi = Math.max(x0, x1);
+        if (fx >= lo && fx <= hi && hi > lo) best = Math.max(best, y0 + (y1 - y0) * (fx - x0) / (x1 - x0));
+      }
+      return bot + best * H;
+    };
+    const [cx, cl, ch, tilt] = prof.canopy;
+    const glass = new THREE.Mesh(new THREE.BoxGeometry(L * cl, H * ch, W * 0.62), new THREE.MeshStandardMaterial({ color: 0x0b1020, metalness: 0.6, roughness: 0.15 }));
+    glass.position.set(back + cx * L, topAt(cx) + H * ch * 0.1, 0); glass.rotation.z = tilt; body.add(glass);
+    const accent = new THREE.MeshStandardMaterial({ color: st.accent, roughness: 0.4, metalness: 0.2 });
+    // Decal stripes follow each upper edge of the profile (nose to tail)
+    if (st.decal === 0 || st.decal === 1) {
+      const offsets = st.decal === 0 ? [0] : [-W * 0.16, W * 0.16];
+      for (let i = 2; i < pts.length; i++) {
+        const [ax, ay] = at(...pts[i - 1]), [bx, by] = at(...pts[i]);
+        if (Math.min(ay, by) < bot + H * 0.3) continue; // skip the underside and the nose tip
+        const len = Math.hypot(bx - ax, by - ay), ang = Math.atan2(by - ay, bx - ax);
+        for (const z of offsets) {
+          const seg = new THREE.Mesh(new THREE.BoxGeometry(len + 1, 1.6, W * (st.decal === 0 ? 0.14 : 0.07)), accent);
+          seg.position.set((ax + bx) / 2, (ay + by) / 2 + 3.6, z); seg.rotation.z = ang; body.add(seg);
+        }
+      }
+    }
+    if (prof.wing) {
+      const base = topAt(0.06);
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(10, 3, W * 0.95), accent); wing.position.set(back + 6, base + 12, 0); body.add(wing);
+      for (const sz of [-1, 1]) { const strut = new THREE.Mesh(new THREE.BoxGeometry(4, 12, 3), accent); strut.position.set(back + 8, base + 5, sz * W * 0.3); body.add(strut); }
+    }
+    // Side skirts in the accent colour
+    for (const sz of [-1, 1]) { const sk = new THREE.Mesh(new THREE.BoxGeometry(L * 0.5, 3, 2), accent); sk.position.set(ox, bot + H * 0.22, sz * (W * 0.44 + 3.5)); body.add(sk); }
 
     // Wheels at the sim's wheel connection points, resting at their radius height
     const tire = new THREE.MeshStandardMaterial({ color: 0x111214, roughness: 0.9 });
-    const rim = new THREE.MeshStandardMaterial({ color: 0xc9ced6, metalness: 0.8, roughness: 0.3 });
+    const rim = new THREE.MeshStandardMaterial({ color: st.rim, metalness: 0.75, roughness: 0.3 });
     const restZ = 17;
     for (const wp of [hb.frontWheel, hb.backWheel]) {
       for (const side of [-1, 1]) {
         const wheel = new THREE.Mesh(new THREE.CylinderGeometry(wp.radius, wp.radius, 12, 18), tire);
         wheel.rotation.x = Math.PI / 2;
-        const hub = new THREE.Mesh(new THREE.CylinderGeometry(wp.radius * 0.55, wp.radius * 0.55, 12.6, 6), rim);
+        const hub = new THREE.Mesh(new THREE.CylinderGeometry(wp.radius * 0.58, wp.radius * 0.58, 12.6, st.spokes), rim);
         wheel.add(hub);
         const holder = new THREE.Group();
         holder.position.set(wp.offset[0], wp.radius - restZ + 1, side * (wp.offset[1] + 4));
@@ -171,8 +221,8 @@ export class CarModel {
       }
     }
     // Boost flame
-    this.flame = new THREE.Mesh(new THREE.ConeGeometry(12, 78, 14, 1, true), new THREE.MeshBasicMaterial({ color: 0xff5a1f, transparent: true, opacity: 0.8, depthWrite: false, side: THREE.DoubleSide }));
-    const core = new THREE.Mesh(new THREE.ConeGeometry(6, 44, 10, 1, true), new THREE.MeshBasicMaterial({ color: 0xfff3c4, depthWrite: false }));
+    this.flame = new THREE.Mesh(new THREE.ConeGeometry(12, 78, 14, 1, true), new THREE.MeshBasicMaterial({ color: st.flameOuter, transparent: true, opacity: 0.8, depthWrite: false, side: THREE.DoubleSide }));
+    const core = new THREE.Mesh(new THREE.ConeGeometry(6, 44, 10, 1, true), new THREE.MeshBasicMaterial({ color: st.flameCore, depthWrite: false }));
     core.position.y = 12; this.flame.add(core);
     this.flame.rotation.z = Math.PI / 2; this.flame.position.set(back - 38, oz, 0); this.flame.visible = false;
     this.root.add(this.flame);
@@ -191,12 +241,17 @@ export class CarModel {
     this.flame.visible = boosting && !demoed;
     if (boosting) { const s = 0.8 + 0.35 * Math.sin(t * 60) ** 2; this.flame.scale.set(1, s, 1); }
     this.shadow.visible = !demoed && pos.y < 900;
-    this.shadow.position.set(pos.x, 1.5, pos.z);
+    this.shadow.position.set(pos.x, pos.y - 15, pos.z);
+    this.shadow.position.y = 1.5;
     const k = Math.max(0.25, 1 - pos.y / 900); this.shadow.scale.setScalar(k);
     (this.shadow.material as THREE.MeshBasicMaterial).opacity = 0.35 * k;
   }
 
-  dispose(scene: THREE.Scene) { scene.remove(this.root); scene.remove(this.shadow); }
+  dispose() {
+    this.scene.remove(this.root); this.scene.remove(this.shadow);
+    const free = (o: THREE.Object3D) => o.traverse((n) => { const m = n as THREE.Mesh; m.geometry?.dispose(); });
+    free(this.root); free(this.shadow);
+  }
 }
 
 // ---------- ball ----------
@@ -260,14 +315,17 @@ export class World {
   private predLine: THREE.Line;
   private ballSpin = new THREE.Quaternion();
   private hitboxes: (team: number, id: number) => HitboxInfo;
-  private teams = new Map<number, number>();
+  private styles: (team: number, id: number) => ResolvedStyle;
+  private styleKeys = new Map<number, string>();
 
-  constructor(canvas: HTMLCanvasElement, arenaTris: Float32Array, pads: PadInfo[], ballRadius: number, hitboxFor: (team: number, id: number) => HitboxInfo) {
+  constructor(canvas: HTMLCanvasElement, arenaTris: Float32Array, pads: PadInfo[], ballRadius: number,
+    hitboxFor: (team: number, id: number) => HitboxInfo, styleFor: (team: number, id: number) => ResolvedStyle) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.shadowMap.enabled = true;
     this.hitboxes = hitboxFor;
+    this.styles = styleFor;
     const s = this.scene;
     s.background = new THREE.Color(0x0b1220);
     s.fog = new THREE.Fog(0x0b1220, 9000, 20000);
@@ -312,10 +370,11 @@ export class World {
     for (const c of cur.cars) {
       seen.add(c.id);
       let model = this.cars.get(c.id);
-      if (!model || this.teams.get(c.id) !== c.team) {
-        model?.dispose(this.scene);
-        model = new CarModel(this.hitboxes(c.team, c.id), c.team, this.scene);
-        this.cars.set(c.id, model); this.teams.set(c.id, c.team);
+      const st = this.styles(c.team, c.id), key = JSON.stringify(st) + c.team;
+      if (!model || this.styleKeys.get(c.id) !== key) {
+        model?.dispose();
+        model = new CarModel(this.hitboxes(c.team, c.id), st, this.scene);
+        this.cars.set(c.id, model); this.styleKeys.set(c.id, key);
       }
       const p = prev.cars.find((x) => x.id === c.id) ?? c;
       const pos = lerpPos(p.body, c.body, alpha);
@@ -323,7 +382,7 @@ export class World {
       const fv = c.body.rot[0] * c.body.vel[0] + c.body.rot[1] * c.body.vel[1] + c.body.rot[2] * c.body.vel[2];
       model.update(pos, qa.slerp(qb, alpha), fv, boosting.get(c.id) ?? false, c.isDemoed, dt, t);
     }
-    for (const [id, model] of this.cars) if (!seen.has(id)) { model.dispose(this.scene); this.cars.delete(id); this.teams.delete(id); }
+    for (const [id, model] of this.cars) if (!seen.has(id)) { model.dispose(); this.cars.delete(id); this.styleKeys.delete(id); }
     this.pads.update(cur.padActive, t);
   }
 
