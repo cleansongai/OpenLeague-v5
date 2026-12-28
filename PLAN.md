@@ -1,0 +1,135 @@
+# OpenLeague v5 — Plan
+
+_Last updated: 2026-12-28_
+
+## 1. Principles
+
+1. **Zero official assets required.** OpenLeague is complete and good-looking with its own art. Official looks are an optional, user-run extra.
+2. **Faithful physics.** Target RocketSim-level accuracy or better: a pro should be able to recreate a famous shot.
+3. **Everything is moddable.** Cars, hitboxes, physics constants, arenas and game modes all use one package format.
+4. **Browser first, desktop second.**
+5. **Deterministic from day one.** A fixed 120 Hz tick, where the state depends only on the inputs. This makes replays, shareable shots, bot training and v2 rollback netcode possible.
+6. **Stay defensible.** No game code, no game assets in any repo or download, no Psyonix branding. See [LEGAL.md](LEGAL.md).
+
+## 2. Architecture
+
+```
+            ┌──────────────── clients ────────────────┐
+            │  web (v1)            desktop (v2)        │
+            │  renderer · input · camera · UI          │
+            │  garage · creative editor · bots         │
+            └───────────────┬──────────────────────────┘
+                            │  Sim Interface (docs/sim-interface.md)
+            ┌───────────────┴──────────────┐
+            │  backend A: RocketSim fork   │  ← default now (C++ → WASM / native)
+            │  backend B: Rust sim core    │  ← default once parity is proven
+            └──────────────────────────────┘
+   mods (.olmod)  →  loaded by clients, fed to the sim via the interface
+   AssetKit (separate repo, user-run)  →  writes to the local user data folder only
+```
+
+**Sim strategy (option C):** ship RocketSim now and swap in the Rust core later. Nothing outside `sim/` may depend on RocketSim directly. The swap happens when either:
+- the Rust core passes the parity suite (§6), or
+- RocketSim becomes unusable for licensing or legal reasons. See the RocketSim author's notice in LEGAL.md.
+
+## 3. Repo layout
+
+| Path | Contents |
+|---|---|
+| `sim/interface/` | C ABI header + TypeScript/Rust bindings for the sim interface |
+| `sim/rocketsim/` | RocketSim fork (git submodule), WASM + native builds |
+| `sim/rust-core/` | Native Rust sim (from the earlier OpenLeague work) |
+| `web/` | Browser client: renderer, input, UI, garage, editor, built-in bots |
+| `desktop/` | v2 desktop shell (wraps `web/` plus native sim and bot bridge) |
+| `bots/` | Built-in bots; later the bot SDK and local bot bridge |
+| `assets/` | Original art (CC BY-SA 4.0) |
+| `docs/` | Specs |
+| _separate repo_ `openleague-assetkit` | User-run extractors |
+| _separate repo_ `openleague-mods` | Mod directory index (v1.x) |
+
+## 4. Roadmap
+
+### Phase 0: Foundations
+- [x] Choose licenses: GPL-3.0 for code, CC BY-SA 4.0 for art, plus a mod exception (draft)
+- [x] Confirm RocketSim's license: MIT, compatible with GPL-3.0
+- [ ] Contact ZealanL about OpenLeague's use of RocketSim (see LEGAL.md)
+- [ ] Get the mod exception reviewed before v1
+- [ ] Trademark sanity check on the name "OpenLeague"
+
+### Phase 1: Sim in the browser
+- Sim interface spec plus bindings
+- RocketSim → WASM through Emscripten. Single-threaded first; threads later, which need the COOP/COEP headers.
+- Deterministic 120 Hz loop, headless test runner, golden-state snapshots
+- Replay format: initial state plus per-tick inputs
+
+### Phase 2: Web client (playable freeplay)
+- Renderer: WebGPU with a WebGL2 fallback
+- Controls: gamepad plus keyboard and mouse, rebindable. Ball cam and car cam with RL-style camera settings.
+- Original default car (several hitbox presets) and arena: visual meshes plus OpenLeague's own collision meshes
+- HUD: boost, speed, a training overlay (ball prediction, touch info)
+- Freeplay, kickoff practice, replay save and scrub
+
+### Phase 3: Basic garage
+- Bodies (each mapped to a hitbox preset), paint colors, decals, wheels and boost trails, all from original art
+- Loadouts saved locally; later also from mods
+
+### Phase 4: Built-in bots
+- Rule-based bot with difficulty tiers (ball-chase → rotate/shadow → aerial attempts)
+- Later: a trained neural bot (ONNX, run with onnxruntime-web). RLGym can train on RocketSim, so the physics match.
+
+### Phase 5: Creative mode
+- **Car builder:** import glTF, set the hitbox, tune physics values
+- **Physics panel:** live sliders for every constant, saved as a preset
+- **Arena builder:** place modular pieces, mark goals and boost pads, generate collision meshes
+- **Game-mode scripting:** Lua (or WASM) in a sandbox with access to the game API only
+- `.olmod` export/import ([spec](docs/mod-format.md)), with an official-asset fingerprint check on packaging (§7)
+
+### → v1.0 release = Phases 0–5, with AssetKit available as an optional download
+
+### v1.x: Mod directory (free hybrid)
+- Mods live in creators' own GitHub repos as Release assets
+- `openleague-mods` index repo: one small JSON entry per mod; submit by PR
+- GitHub Actions check each PR: schema, hash, size and script API checks
+- Static browse site on GitHub Pages; in-game browser reads `index.json` from a CDN
+- Likes and comments with giscus (GitHub Discussions)
+- "Publish from editor": sign in with GitHub through a tiny Cloudflare Worker (free tier)
+
+### v2
+- **Desktop app:** native sim build, local file access, better performance
+- **Custom bots (desktop only):**
+  - Model bots: `.onnx` plus a manifest declaring a standard observation layout and action format. A `pt → onnx` converter script ships with the bot SDK.
+  - Script bots: sandboxed Lua/WASM
+  - External bots: `.exe` or Python programs as separate local processes over the bot bridge. Aim for RLBot compatibility. Never shareable through the directory.
+- **Multiplayer:** rollback netcode on the deterministic sim; WebRTC in the browser, UDP on desktop
+- **Rust core becomes the default backend** once it passes parity
+
+## 5. AssetKit (separate repo, optional, user-run)
+
+- **Arena collision:** reuse or wrap the existing community dumpers (RLArenaCollisionDumper / VirxEC's rl_arena_collision_dumper)
+- **Arena and car visual meshes:** read from the user's own install
+- **Garage items:** limited scope (bodies, default decals) or items the user owns. No "unlock everything".
+- **Physics constants:** no extractor. Use published sources (RocketSim, RLBot wiki) and measure from replays.
+- **Runs locally:** as a CLI, and in the browser through the File System Access API (the user picks their RL folder; nothing is uploaded)
+- **Output:** the local user data folder, tagged with the game build and a hash. The client loads it as an overlay pack.
+- **Decryption:** read keys from the user's own install at runtime, never hardcode them. Get legal review before release (DMCA §1201 risk).
+
+## 6. Rust core parity harness
+
+- Run both backends through the sim interface with identical inputs
+- Scenario corpus: kickoffs, aerials, wall and ceiling play, flips, dodges, demos, ball/goal/post contacts, and recorded replays
+- Per-tick tolerances for position, velocity, angular velocity and boost
+- Rust becomes the default when it stays within tolerance across the corpus for N consecutive builds
+
+## 7. Mod safety and legal guardrails
+
+- On packaging, fingerprint every mesh and texture against the user's own AssetKit output, and refuse to package anything that matches
+- Mod scripts run sandboxed: no network, no filesystem, CPU and memory limits
+- The directory accepts only data, sandboxed scripts and ONNX bots. Never executables.
+
+## 8. Open questions
+1. Garage scope for v1: which items and customizations?
+2. Art direction for the original cars and arena
+3. AssetKit details: formats, which game versions to support, UX
+4. Desktop shell: Tauri? Electron? Native Rust?
+5. Scripting language: Lua vs WASM-only vs both
+6. Observation and action standards for model bots

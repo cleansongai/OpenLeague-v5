@@ -1,0 +1,11 @@
+# Never commit files extracted from a Rocket League install
+/userdata/
+*.upk
+*.umap
+assetkit-output/
+# build
+/build/
+/target/
+node_modules/
+dist/
+*.wasm
