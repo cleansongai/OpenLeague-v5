@@ -1,19 +1,20 @@
-# `.olmod` package format (draft v0)
+# `.olmod` package format (v1, implemented in `web/src/mod.ts`)
 
-A `.olmod` file is a zip archive:
+A `.olmod` file is a zip archive. Version 1 (what creative mode exports today):
 
 ```
 manifest.json
-thumbnail.png            (optional, 16:9)
-cars/<id>/body.glb       visual mesh (glTF binary)
-cars/<id>/car.json       hitbox preset or custom box, physics overrides, paint slots
-arenas/<id>/visual.glb
-arenas/<id>/collision.glb  or  collision.json (primitives)
-arenas/<id>/arena.json   spawns, goals, boost pads, kill planes
-physics/<id>.json        physics preset (partial overrides allowed)
-modes/<id>/main.lua      sandboxed game-mode script (or main.wasm)
-bots/<id>/...            v2 / desktop only: model.onnx + bot.json, or script bot
+physics/main.json          partial physics config (only changed fields), clamped on import
+arenas/main/pieces.json    arena-builder pieces: [{kind, x, y, rot, w, l, h}], kinds: block ramp kicker pillar wall
+cars/main/car.json         custom car: base preset, hitbox size, ride height, wheel radii
+cars/main/body.glb         optional glTF binary look (visual only; the hitbox decides physics)
+modes/main/main.lua        optional Lua game mode (hooks on_start, on_tick, on_goal; `ol` API)
 ```
+
+Planned for later versions: `thumbnail.png`, several cars/arenas per mod, custom boost pads and goals,
+arena visual meshes, and ONNX bots (desktop only).
+
+Mods can also be shared as text: `OLMOD1:` followed by the zip in base64 (for viewers that block downloads).
 
 ## manifest.json
 
@@ -25,15 +26,16 @@ bots/<id>/...            v2 / desktop only: model.onnx + bot.json, or script bot
   "version": "1.0.0",
   "author": "github-username",
   "license": "CC-BY-4.0",
-  "openleague": ">=1.0.0",
-  "provides": ["car", "arena", "physics", "mode"],
-  "entry": { "mode": "modes/main/main.lua" },
+  "openleague": ">=0.5.0",
+  "provides": ["physics", "arena", "car", "mode"],
+  "scriptOn": true,
   "files": { "cars/fox/body.glb": "sha256:..." }
 }
 ```
 
-## Rules
+## Rules (enforced by the importer)
 - Every file is listed with its sha256 hash, and the loader rejects files that aren't listed or don't match.
+- Every value is clamped to a safe range (physics limits in `PHYSICS_LIMITS`, piece sizes inside the arena, at most 200 pieces, 16 MB per mod).
 - On packaging, the client fingerprints meshes and textures against the user's local AssetKit output and refuses any that match.
-- Scripts run only in the sandbox: no network, no filesystem, CPU and memory limits, access to the Mod API only.
+- Lua scripts run sandboxed: only base/string/table/math (no load, require, io, os, debug), a per-tick instruction budget, seeded `math.random`, access to the `ol` API only.
 - No executables, ever.

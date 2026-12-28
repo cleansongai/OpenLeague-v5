@@ -26,6 +26,7 @@ node sim/tests/run_wasi.mjs build/wasm/determinism_wasm.wasm   # must print the 
 | Same inputs → same result, every run | `determinism`: two instances, 7200 ticks, hashes compared every 60 ticks |
 | Bit-exact snapshot/restore (rollback) | `determinism`: 9 snapshots (dense around ball touches), each restored in place and into a fresh instance, replayed to the end |
 | Native x86-64 == WebAssembly, bit for bit | same `FINAL_HASH` from both builds; golden replay recorded natively, replayed in WASM via the TS API |
+| Creative edits (live physics, pieces, custom cars) stay deterministic and rollback-exact, native == WASM | `creative`: same `CREATIVE_HASH` from both builds |
 | Reading state never changes the sim | golden recorder reads state every tick; verifier never does; hashes match |
 
 ## Arena
@@ -43,6 +44,7 @@ from the player's own install.
 | `0001-deterministic-portable-rng` | Upstream seeds its RNG from the wall clock and uses `std::default_random_engine`/`std::shuffle`, which differ between standard libraries. Now a fixed-seed `std::minstd_rand`, explicit Fisher–Yates, kickoff and snapshot order by car ID, and demo respawns seeded from state. |
 | `0002-wasm-support` | No exceptions or `std::mutex` in single-threaded WASM: abort with a message instead of throwing, no-op init mutex. |
 | `0003-broadphase-unique-ids` | RocketSim's custom broadphase never assigned Bullet's `m_uniqueId`, so Bullet's deterministic contact ordering had nothing to sort by. |
+| `0005-fix-car-mass-mutator` | Upstream bug: changing car mass at runtime set the cars to the *ball's* mass. |
 | `0004-bullet-scalar-only-option` | `OL_SCALAR_ONLY` turns off Bullet's SSE/NEON paths, which sum in a different order than the scalar code WASM runs. |
 
 ## Other determinism measures (in `ol_rocketsim.cpp` / `CMakeLists.txt`)
@@ -51,4 +53,5 @@ from the player's own install.
 - **No FMA contraction, no fast-math.**
 - **Canonical contact order:** Bullet's `m_deterministicOverlappingPairs`.
 - **Solver timestep set at creation:** Bullet only sets `solverInfo.m_timeStep` inside `stepSimulation`, but RocketSim's wheel pushback reads it earlier in the tick, so a new arena's first tick used 1/60 s. (Worth reporting upstream.)
+- **Creative edits are rebuilds:** `ol_set_config`, `ol_add_static_mesh` and big custom cars rebuild the arena from an exact snapshot in one fixed order (arena, config, pieces, cars), so live edits can't change Bullet's object order. The broadphase cell size grows only when a big ball or car needs it (default arenas are unchanged).
 - **Exact snapshots:** RocketSim's `Serialize()` round-trips through uu↔Bullet unit conversion and drops wheel state. `ol_snapshot` stores raw rigid bodies, wheels, vehicle friction arrays and shape AABB caches, with pointers stored as IDs. Snapshots are tied to the same build; files use replays (`docs/replay-format.md`).

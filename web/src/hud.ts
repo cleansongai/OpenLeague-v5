@@ -4,6 +4,7 @@ export interface HudState {
   boost: number; speed: number; supersonic: boolean; unlimited: boolean;
   score: number[]; paused: boolean; timeline: { pos: number; len: number } | null;
   ballCam: boolean; gamepad: string;
+  clock: string; countdown: number; mode: string;
 }
 
 export class Hud {
@@ -11,13 +12,26 @@ export class Hud {
   private score: HTMLElement; private toastEl: HTMLElement; private help: HTMLElement; private timeline: HTMLElement;
   private bar: HTMLElement; private camLabel: HTMLElement; private pad: HTMLElement;
   private toastTimer = 0;
+  private clock: HTMLElement; private countdown: HTMLElement; private bannerEl: HTMLElement; private modeEl: HTMLElement; private scriptEl: HTMLElement;
 
   constructor(root: HTMLElement) {
     const $ = (s: string) => root.querySelector(s) as HTMLElement;
     this.boostNum = $('#boost-num'); this.boostRing = root.querySelector('#boost-ring') as SVGCircleElement;
     this.speed = $('#speed'); this.score = $('#score'); this.toastEl = $('#toast'); this.help = $('#help');
     this.timeline = $('#timeline'); this.bar = $('#timeline-bar'); this.camLabel = $('#cam'); this.pad = $('#pad');
+    this.clock = $('#clock'); this.countdown = $('#countdown'); this.bannerEl = $('#banner'); this.modeEl = $('#mode'); this.scriptEl = $('#script-status');
   }
+
+  banner(title: string, sub: string) {
+    this.bannerEl.innerHTML = '';
+    const b = document.createElement('b'); b.textContent = title;
+    const s = document.createElement('span'); s.textContent = sub;
+    this.bannerEl.append(b, s); this.bannerEl.hidden = false;
+  }
+
+  hideBanner() { this.bannerEl.hidden = true; }
+
+  setScriptStatus(text: string) { this.scriptEl.textContent = text; this.scriptEl.hidden = !text; }
 
   update(s: HudState) {
     this.boostNum.textContent = s.unlimited ? '∞' : String(Math.round(s.boost));
@@ -31,6 +45,9 @@ export class Hud {
     if (s.timeline) this.bar.style.width = `${(100 * s.timeline.pos) / Math.max(1, s.timeline.len)}%`;
     this.camLabel.textContent = s.ballCam ? 'Ball cam' : 'Car cam';
     this.pad.textContent = s.gamepad ? 'Controller connected' : '';
+    this.clock.textContent = s.clock; this.clock.hidden = !s.clock;
+    this.countdown.textContent = s.countdown ? String(s.countdown) : ''; this.countdown.hidden = !s.countdown;
+    this.modeEl.textContent = s.mode;
   }
 
   toast(text: string, ms = 1400) {

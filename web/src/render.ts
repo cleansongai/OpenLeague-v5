@@ -153,11 +153,15 @@ export class CarModel {
   private flame: THREE.Mesh;
   private wheelSpin = 0;
   private shadow: THREE.Mesh;
+  private body!: THREE.Group;
+  private hb: HitboxInfo;
+  private scene: THREE.Object3D;
 
-  constructor(hb: HitboxInfo, st: ResolvedStyle, private scene: THREE.Object3D) {
+  constructor(hb: HitboxInfo, st: ResolvedStyle, scene: THREE.Object3D) {
+    this.scene = scene; this.hb = hb;
     const [L, W, H] = hb.size, [ox, , oz] = hb.offset;
     const prof = PROFILES[st.body] ?? PROFILES.striker;
-    const body = new THREE.Group(); this.root.add(body);
+    const body = new THREE.Group(); this.root.add(body); this.body = body;
     const back = ox - L / 2, bot = oz - H / 2;
     const at = (fx: number, fy: number): P => [back + fx * L, bot + fy * H];
     const shape = new THREE.Shape();
@@ -231,6 +235,22 @@ export class CarModel {
     this.shadow.rotation.x = -Math.PI / 2; this.shadow.renderOrder = 1;
     scene.add(this.shadow);
     scene.add(this.root);
+  }
+
+  /** Replace the procedural body with an imported model, fitted to the hitbox (keeps wheels and flame). */
+  setCustomBody(obj: THREE.Object3D) {
+    const [L, W, H] = this.hb.size, [ox, , oz] = this.hb.offset;
+    const box = new THREE.Box3().setFromObject(obj), size = box.getSize(new THREE.Vector3()), centre = box.getCenter(new THREE.Vector3());
+    // Assume the model's longest horizontal axis is its length; rotate so it points +x
+    if (size.z > size.x) obj.rotation.y = Math.PI / 2;
+    const holder = new THREE.Group(); holder.add(obj);
+    obj.position.sub(centre.applyEuler(obj.rotation));
+    const fitted = new THREE.Box3().setFromObject(holder).getSize(new THREE.Vector3());
+    holder.scale.set(L / fitted.x, H * 1.3 / fitted.y, W / fitted.z);
+    holder.position.set(ox, oz, 0);
+    holder.traverse((n) => { (n as THREE.Mesh).castShadow = true; });
+    this.body.visible = false;
+    this.root.add(holder);
   }
 
   update(pos: THREE.Vector3, quat: THREE.Quaternion, forwardSpeed: number, boosting: boolean, demoed: boolean, dt: number, t: number) {
@@ -317,15 +337,22 @@ export class World {
   private hitboxes: (team: number, id: number) => HitboxInfo;
   private styles: (team: number, id: number) => ResolvedStyle;
   private styleKeys = new Map<number, string>();
+  private models: (id: number) => string | null;
+  private gltfCache = new Map<string, Promise<THREE.Object3D>>();
+  private piecesGroup = new THREE.Group();
+  private ballRadius: number;
 
   constructor(canvas: HTMLCanvasElement, arenaTris: Float32Array, pads: PadInfo[], ballRadius: number,
-    hitboxFor: (team: number, id: number) => HitboxInfo, styleFor: (team: number, id: number) => ResolvedStyle) {
+    hitboxFor: (team: number, id: number) => HitboxInfo, styleFor: (team: number, id: number) => ResolvedStyle,
+    modelFor: (id: number) => string | null = () => null) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.shadowMap.enabled = true;
     this.hitboxes = hitboxFor;
     this.styles = styleFor;
+    this.models = modelFor;
+    this.ballRadius = ballRadius;
     const s = this.scene;
     s.background = new THREE.Color(0x0b1220);
     s.fog = new THREE.Fog(0x0b1220, 9000, 20000);
@@ -334,12 +361,45 @@ export class World {
     s.add(makeArena(arenaTris));
     this.pads = new Pads(pads); s.add(this.pads.group);
     this.ball = makeBall(ballRadius); s.add(this.ball.mesh); s.add(this.ball.shadow);
+    s.add(this.piecesGroup);
     this.predLine = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineDashedMaterial({ color: 0xffffff, dashSize: 60, gapSize: 40, transparent: true, opacity: 0.7 }));
     this.predLine.frustumCulled = false;
     s.add(this.predLine);
   }
 
   resize(w: number, h: number) { this.renderer.setSize(w, h, false); }
+
+  setBallRadius(r: number) {
+    if (Math.abs(r - this.ballRadius) < 1e-3) return;
+    this.ballRadius = r;
+    this.scene.remove(this.ball.mesh, this.ball.shadow);
+    this.ball = makeBall(r);
+    this.scene.add(this.ball.mesh, this.ball.shadow);
+  }
+
+  /** Arena-builder pieces: the exact collision triangles, drawn solid with outlines. */
+  setPieces(list: Float32Array[]) {
+    for (const c of [...this.piecesGroup.children]) { this.piecesGroup.remove(c); ((c as THREE.Mesh).geometry as THREE.BufferGeometry)?.dispose(); }
+    const mat = new THREE.MeshStandardMaterial({ color: 0xd9dfe8, roughness: 0.55, metalness: 0.1, side: THREE.DoubleSide });
+    const edge = new THREE.LineBasicMaterial({ color: 0x2f7cf6 });
+    for (const tris of list) {
+      const pos = new Float32Array(tris.length);
+      for (let i = 0; i < tris.length; i += 3) toThree(tris[i], tris[i + 1], tris[i + 2], v3).toArray(pos, i);
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.computeVertexNormals();
+      const m = new THREE.Mesh(g, mat); m.castShadow = true; m.receiveShadow = true;
+      this.piecesGroup.add(m, new THREE.LineSegments(new THREE.EdgesGeometry(g, 25), edge));
+    }
+  }
+
+  private loadModel(url: string): Promise<THREE.Object3D> {
+    let p = this.gltfCache.get(url);
+    if (!p) {
+      p = import('three/addons/loaders/GLTFLoader.js').then(({ GLTFLoader }) =>
+        new Promise<THREE.Object3D>((res, rej) => new GLTFLoader().load(url, (g: { scene: THREE.Object3D }) => res(g.scene), undefined, rej)));
+      this.gltfCache.set(url, p);
+    }
+    return p;
+  }
 
   setPrediction(points: number[] | null) {
     this.predLine.visible = !!points && points.length > 3;
@@ -370,11 +430,17 @@ export class World {
     for (const c of cur.cars) {
       seen.add(c.id);
       let model = this.cars.get(c.id);
-      const st = this.styles(c.team, c.id), key = JSON.stringify(st) + c.team;
+      const st = this.styles(c.team, c.id), url0 = this.models(c.id), key = JSON.stringify(st) + c.team + JSON.stringify(this.hitboxes(c.team, c.id)) + (url0 ? url0.length + url0.slice(-64) : '');
       if (!model || this.styleKeys.get(c.id) !== key) {
         model?.dispose();
         model = new CarModel(this.hitboxes(c.team, c.id), st, this.scene);
         this.cars.set(c.id, model); this.styleKeys.set(c.id, key);
+        const url = this.models(c.id);
+        if (url) {
+          const target = model;
+          this.loadModel(url).then((obj) => { if (this.cars.get(c.id) === target) target.setCustomBody(obj.clone(true)); })
+            .catch((e) => console.warn('Could not load car model', e));
+        }
       }
       const p = prev.cars.find((x) => x.id === c.id) ?? c;
       const pos = lerpPos(p.body, c.body, alpha);

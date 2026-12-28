@@ -4,6 +4,8 @@
 
 #include "RocketSim.h"
 #include "Sim/btVehicleRL/btVehicleRL.h"
+#include "../libsrc/bullet3-3.24/BulletCollision/CollisionDispatch/btInternalEdgeUtility.h"
+#include "../libsrc/bullet3-3.24/BulletCollision/CollisionShapes/btTriangleMesh.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -11,14 +13,30 @@
 #include <map>
 #include <vector>
 #include <algorithm>
+#include <cmath>
 
 using namespace RocketSim;
+
+// Collision shapes for arena pieces. Arena's destructor never frees BVH shapes, so we own them.
+struct OwnedShape {
+    btTriangleMesh* mesh; btBvhTriangleMeshShape* shape; btTriangleInfoMap* info;
+};
 
 struct ol_sim {
     Arena* arena = nullptr;
     ol_config cfg{};
     std::deque<ol_event> events;
+    std::vector<std::vector<float>> pieces;   // extra static meshes (triangle soup, uu)
+    std::vector<OwnedShape> owned;            // shapes of the current arena's pieces
+    float maxAABB = 0;                        // broadphase cell size floor for big custom cars (uu)
 };
+
+// RocketSim's broadphase grid cells must fit the largest dynamic object. Keep the stock size (370 uu)
+// unless a big ball or a big custom car needs more, so default arenas behave exactly as before.
+static float CellSize(const ol_config& cfg, float carNeed) {
+    float ballNeed = cfg.ball_radius * 2.f * 1.8f;   // AABB diagonal of the ball plus margin
+    return std::max({370.f, ballNeed, carNeed});
+}
 
 namespace {
 
@@ -77,6 +95,28 @@ void ApplyConfig(ol_sim* s) {
     s->arena->SetMutatorConfig(m);
 }
 
+void FreeShapes(std::vector<OwnedShape>& v) {
+    for (auto& o : v) { delete o.shape; delete o.info; delete o.mesh; }
+    v.clear();
+}
+
+// Adds one piece (triangle soup in uu) as static collision. Must run before cars are added so the
+// world's object order (and Bullet's unique IDs) is the same every time the arena is rebuilt.
+OwnedShape AddPiece(Arena* a, const std::vector<float>& tris) {
+    auto* mesh = new btTriangleMesh();
+    for (size_t i = 0; i + 8 < tris.size(); i += 9)
+        mesh->addTriangle(btVector3(tris[i], tris[i + 1], tris[i + 2]) * UU_TO_BT,
+                          btVector3(tris[i + 3], tris[i + 4], tris[i + 5]) * UU_TO_BT,
+                          btVector3(tris[i + 6], tris[i + 7], tris[i + 8]) * UU_TO_BT);
+    auto* shape = new btBvhTriangleMeshShape(mesh, true);
+    auto* info = new btTriangleInfoMap();
+    btGenerateInternalEdgeInfo(shape, info);
+    shape->setTriangleInfoMap(info);
+    a->_worldCollisionBvhShapes.push_back(shape);
+    a->_AddStaticCollisionShape(shape, btVector3(0, 0, 0));
+    return OwnedShape{mesh, shape, info};
+}
+
 void RegisterCallbacks(ol_sim* s) {
     if (s->arena->gameMode != GameMode::THE_VOID) {
         s->arena->SetGoalScoreCallback([](Arena*, Team team, void* u) {
@@ -119,7 +159,7 @@ std::vector<Car*> CarsById(Arena* a) {
 // Bullet rigid-body and wheel state instead, which makes restore bit-exact (needed for rollback netcode
 // and replay scrubbing). Raw structs => only valid for the same build; use replays (inputs) for files.
 constexpr uint32_t SNAP_MAGIC = 0x4E534C4F; // "OLSN"
-constexpr uint32_t SNAP_VERSION = 3;
+constexpr uint32_t SNAP_VERSION = 5;
 
 struct Writer {
     std::vector<uint8_t> d;
@@ -190,6 +230,31 @@ void* GroundPtr(Arena* a, uint32_t tag) {
 
 } // namespace
 
+namespace {
+// The one way an arena is built: mode, determinism settings, physics config, then arena pieces.
+// Cars are added afterwards by the caller. Rebuilding always gives the same world object order.
+Arena* BuildArena(const ol_config& cfg, const std::vector<std::vector<float>>& pieces, std::vector<OwnedShape>& owned, float carNeed) {
+    ArenaConfig ac{};
+    ac.maxAABBLen = CellSize(cfg, carNeed);
+    Arena* a = Arena::Create(ToGameMode(cfg.mode), ac, OL_TICK_RATE);
+    MakeDeterministic(a);
+    ol_sim tmp; tmp.arena = a; tmp.cfg = cfg;
+    ApplyConfig(&tmp);
+    tmp.arena = nullptr;
+    for (const auto& p : pieces) owned.push_back(AddPiece(a, p));
+    return a;
+}
+
+// Rebuild the arena in canonical order from an exact snapshot of the current state (used after
+// changing config or pieces, so live edits stay deterministic and rollback-safe).
+int Rebuild(ol_sim* s) {
+    size_t n = ol_snapshot(s, nullptr, 0);
+    std::vector<uint8_t> buf(n);
+    ol_snapshot(s, buf.data(), n);
+    return ol_restore(s, buf.data(), n);
+}
+} // namespace
+
 extern "C" {
 
 int ol_init(void) {
@@ -235,9 +300,7 @@ ol_sim* ol_create(const ol_config* cfg) {
     if (!g_initialized && ol_init() != 0) return nullptr;
     ol_sim* s = new ol_sim();
     if (cfg) s->cfg = *cfg; else ol_config_default(&s->cfg, OL_MODE_SOCCAR);
-    s->arena = Arena::Create(ToGameMode(s->cfg.mode), ArenaConfig{}, OL_TICK_RATE);
-    MakeDeterministic(s->arena);
-    ApplyConfig(s);
+    s->arena = BuildArena(s->cfg, s->pieces, s->owned, 0);
     RegisterCallbacks(s);
     return s;
 }
@@ -245,6 +308,7 @@ ol_sim* ol_create(const ol_config* cfg) {
 void ol_destroy(ol_sim* s) {
     if (!s) return;
     delete s->arena;
+    FreeShapes(s->owned);
     delete s;
 }
 
@@ -330,6 +394,9 @@ size_t ol_snapshot(ol_sim* s, uint8_t* buf, size_t cap) {
     w.put(SNAP_MAGIC); w.put(SNAP_VERSION);
     w.put((uint32_t)sizeof(CarState)); w.put((uint32_t)sizeof(btWheelInfoRL)); w.put((uint32_t)sizeof(BallState));
     w.put(s->cfg);
+    w.put(s->maxAABB);
+    w.put((uint32_t)s->pieces.size());
+    for (const auto& p : s->pieces) { w.put((uint32_t)p.size()); for (float f : p) w.put(f); }
     w.put(a->tickCount); w.put(a->_lastCarID);
     auto cars = CarsById(a);
     w.put((uint32_t)cars.size());
@@ -364,17 +431,25 @@ int ol_restore(ol_sim* s, const uint8_t* buf, size_t len) {
     if (r.get<uint32_t>() != sizeof(CarState) || r.get<uint32_t>() != sizeof(btWheelInfoRL) ||
         r.get<uint32_t>() != sizeof(BallState)) return -2; // snapshot from a different build
     ol_config cfg = r.get<ol_config>();
+    float maxAABB = r.get<float>();
+    uint32_t nPieces = r.get<uint32_t>();
+    if (!r.ok || nPieces > 4096) return -3;
+    std::vector<std::vector<float>> pieces(nPieces);
+    for (auto& p : pieces) {
+        uint32_t nf = r.get<uint32_t>();
+        if (!r.ok || nf > (1u << 22)) return -3;
+        p.resize(nf);
+        for (auto& f : p) f = r.get<float>();
+    }
     uint64_t tick = r.get<uint64_t>();
     uint32_t lastCarID = r.get<uint32_t>();
     uint32_t nCars = r.get<uint32_t>();
     if (!r.ok || nCars > OL_MAX_CARS) return -3;
 
-    // Rebuild a fresh arena with the same cars (same IDs, added in ID order)
-    ol_sim tmp; tmp.cfg = cfg;
-    tmp.arena = Arena::Create(ToGameMode(cfg.mode), ArenaConfig{}, OL_TICK_RATE);
-    MakeDeterministic(tmp.arena);
-    ApplyConfig(&tmp);
-    Arena* a = tmp.arena;
+    // Rebuild a fresh arena with the same config, pieces and cars (same IDs, added in ID order)
+    std::vector<OwnedShape> owned;
+    Arena* a = BuildArena(cfg, pieces, owned, maxAABB);
+    auto fail = [&](int code) { delete a; FreeShapes(owned); return code; };
 
     struct PendingWheel { Car* car; int idx; uint32_t tag; };
     std::vector<PendingWheel> wheels;
@@ -391,7 +466,7 @@ int ol_restore(ol_sim* s, const uint8_t* buf, size_t len) {
         btAlignedObjectArray<float> fwdImp, sideImp;
         GetArray(r, fwdWS); GetArray(r, axle); GetArray(r, fwdImp); GetArray(r, sideImp);
         uint32_t nWheels = r.get<uint32_t>();
-        if (!r.ok) { delete a; return -3; }
+        if (!r.ok) return fail(-3);
 
         Car* c = a->AddCar(team, carCfg);
         a->_carIDMap.erase(c->id);
@@ -424,14 +499,18 @@ int ol_restore(ol_sim* s, const uint8_t* buf, size_t len) {
     a->ball->_velocityImpulseCache = r.get<Vec>();
     LoadBody(a->ball->_rigidBody, r.get<RawBody>());
     uint32_t nPads = r.get<uint32_t>();
-    if (!r.ok || nPads != a->_boostPads.size()) { delete a; return -3; }
+    if (!r.ok || nPads != a->_boostPads.size()) return fail(-3);
     for (BoostPad* pad : a->_boostPads) pad->SetState(r.get<BoostPadState>());
-    if (!r.ok) { delete a; return -3; }
+    if (!r.ok) return fail(-3);
     a->tickCount = tick;
 
     delete s->arena;
+    FreeShapes(s->owned);
     s->arena = a;
+    s->owned = std::move(owned);
+    s->pieces = std::move(pieces);
     s->cfg = cfg;
+    s->maxAABB = maxAABB;
     s->events.clear();
     RegisterCallbacks(s);
     return 0;
@@ -487,6 +566,50 @@ uint32_t ol_get_pads(ol_sim* s, ol_pad_info* out, uint32_t cap) {
         out[i].is_big = c.isBig;
     }
     return (uint32_t)pads.size();
+}
+
+int ol_set_config(ol_sim* s, const ol_config* cfg) {
+    if (cfg->mode != s->cfg.mode) return -1; // mode changes need a new sim
+    s->cfg = *cfg;
+    return Rebuild(s);
+}
+
+void ol_get_config(ol_sim* s, ol_config* out) { *out = s->cfg; }
+
+int32_t ol_add_car_custom(ol_sim* s, const ol_hitbox_info* h, uint32_t team) {
+    if (s->arena->GetCars().size() >= OL_MAX_CARS) return -1;
+    for (int i = 0; i < 3; i++) if (!(h->hitbox_size[i] >= 10 && h->hitbox_size[i] <= 400)) return -2;
+    if (!(h->front_wheel_radius >= 4 && h->front_wheel_radius <= 60 && h->back_wheel_radius >= 4 && h->back_wheel_radius <= 60)) return -2;
+    CarConfig c = CAR_CONFIG_OCTANE;
+    c.hitboxSize = Vec(h->hitbox_size[0], h->hitbox_size[1], h->hitbox_size[2]);
+    c.hitboxPosOffset = Vec(h->hitbox_offset[0], h->hitbox_offset[1], h->hitbox_offset[2]);
+    c.frontWheels.wheelRadius = h->front_wheel_radius;
+    c.frontWheels.suspensionRestLength = h->front_suspension_rest;
+    c.frontWheels.connectionPointOffset = Vec(h->front_wheel_offset[0], std::fabs(h->front_wheel_offset[1]), h->front_wheel_offset[2]);
+    c.backWheels.wheelRadius = h->back_wheel_radius;
+    c.backWheels.suspensionRestLength = h->back_suspension_rest;
+    c.backWheels.connectionPointOffset = Vec(h->back_wheel_offset[0], std::fabs(h->back_wheel_offset[1]), h->back_wheel_offset[2]);
+    // Make sure the broadphase cells fit this car (hitbox diagonal, plus wheels and margin)
+    float need = std::sqrt(c.hitboxSize.x * c.hitboxSize.x + c.hitboxSize.y * c.hitboxSize.y + c.hitboxSize.z * c.hitboxSize.z) * 1.4f + 60.f;
+    if (need > s->arena->GetArenaConfig().maxAABBLen) {
+        s->maxAABB = std::max(s->maxAABB, need);
+        if (Rebuild(s) != 0) return -3;
+    }
+    Car* car = s->arena->AddCar(team == OL_TEAM_ORANGE ? Team::ORANGE : Team::BLUE, c);
+    return (int32_t)car->id;
+}
+
+int ol_add_static_mesh(ol_sim* s, const float* tris, uint32_t tri_count) {
+    if (tri_count == 0 || tri_count > 200000) return -1;
+    for (uint32_t i = 0; i < tri_count * 9; i++) if (!std::isfinite(tris[i]) || std::fabs(tris[i]) > 20000) return -2;
+    s->pieces.emplace_back(tris, tris + tri_count * 9);
+    return Rebuild(s);
+}
+
+int ol_clear_static_meshes(ol_sim* s) {
+    if (s->pieces.empty()) return 0;
+    s->pieces.clear();
+    return Rebuild(s);
 }
 
 uint32_t ol_arena_mesh_tri_count(void) { return (uint32_t)(g_arena_soup.size() / 9); }

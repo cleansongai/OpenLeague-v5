@@ -1,5 +1,38 @@
 // Player settings: garage loadout, camera, bindings, toggles. Saved in this browser only (localStorage).
 import { DEFAULT_CAMERA, type CameraSettings } from './camera.ts';
+import type { Difficulty } from './bots.ts';
+import type { Config } from '../sim/openleague-sim.ts';
+import type { Piece } from './pieces.ts';
+
+/** Car builder: a custom hitbox on top of a preset, plus an optional imported glTF look. */
+export interface CustomCar {
+  enabled: boolean;
+  base: number;                              // hitbox preset it starts from
+  size: [number, number, number];            // full hitbox size (uu)
+  offsetZ: number;                           // hitbox height offset (uu)
+  frontRadius: number; backRadius: number;   // wheel radii (uu)
+  model: string | null;                      // glTF/GLB as a data: URL (visual only)
+  modelName: string;
+}
+
+/** Everything a creative-mode mod can change. Exported/imported as .olmod. */
+export interface Creative {
+  name: string;
+  physics: Partial<Config>;
+  pieces: Piece[];
+  car: CustomCar;
+  script: string;            // Lua game-mode script ('' = none)
+  scriptOn: boolean;
+}
+
+export const DEFAULT_CREATIVE: Creative = {
+  name: 'My mod',
+  physics: {},
+  pieces: [],
+  car: { enabled: false, base: 0, size: [120.5, 86.7, 38.7], offsetZ: 20.8, frontRadius: 12.5, backRadius: 15, model: null, modelName: '' },
+  script: '',
+  scriptOn: false,
+};
 
 export type BodyId = 'striker' | 'lancer' | 'blade' | 'dart' | 'hybrid' | 'brick';
 
@@ -48,6 +81,11 @@ export interface Settings {
   camera: CameraSettings;
   keys: Partial<Record<ActionId, string>>; // overrides of the primary key for an action
   ballCam: boolean; unlimitedBoost: boolean; bot: boolean; prediction: boolean;
+  mode: 'freeplay' | 'match';
+  teamSize: 1 | 2 | 3;
+  difficulty: Difficulty;
+  matchMinutes: number;
+  creative: Creative;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -55,6 +93,8 @@ export const DEFAULT_SETTINGS: Settings = {
   camera: { ...DEFAULT_CAMERA },
   keys: {},
   ballCam: true, unlimitedBoost: true, bot: false, prediction: true,
+  mode: 'freeplay', teamSize: 1, difficulty: 'pro', matchMinutes: 5,
+  creative: DEFAULT_CREATIVE,
 };
 
 const STORE = 'openleague.settings.v1';
@@ -68,11 +108,17 @@ export function loadSettings(extra: Partial<Settings> = {}): Settings {
     car: { ...DEFAULT_SETTINGS.car, ...saved.car, ...extra.car },
     camera: { ...DEFAULT_SETTINGS.camera, ...saved.camera, ...extra.camera },
     keys: { ...saved.keys, ...extra.keys },
+    creative: { ...DEFAULT_CREATIVE, ...saved.creative, ...extra.creative,
+      car: { ...DEFAULT_CREATIVE.car, ...saved.creative?.car, ...extra.creative?.car } },
   };
 }
 
 export function saveSettings(s: Settings) {
-  try { localStorage.setItem(STORE, JSON.stringify(s)); } catch { /* storage unavailable: settings last this session */ }
+  try { localStorage.setItem(STORE, JSON.stringify(s)); }
+  catch {
+    // Most likely a big imported model over the storage quota: keep everything except the model
+    try { localStorage.setItem(STORE, JSON.stringify({ ...s, creative: { ...s.creative, car: { ...s.creative.car, model: null } } })); } catch { /* unavailable */ }
+  }
 }
 
 export const hitboxOf = (body: BodyId) => BODIES.find((b) => b.id === body)?.hitbox ?? 0;

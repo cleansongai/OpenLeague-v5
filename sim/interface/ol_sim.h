@@ -18,7 +18,7 @@
 extern "C" {
 #endif
 
-#define OL_API_VERSION 0
+#define OL_API_VERSION 1
 #define OL_TICK_RATE   120
 #define OL_MAX_CARS    8
 #define OL_MAX_PADS    64
@@ -146,6 +146,17 @@ OL_EXPORT(ol_state_hash)      uint64_t    ol_state_hash(ol_sim* sim); /* FNV-1a 
 
 /* Events since last poll (oldest first). Returns count written. */
 OL_EXPORT(ol_poll_events)     uint32_t    ol_poll_events(ol_sim* sim, ol_event* out, uint32_t cap);
+
+/* Creative mode. Each of these rebuilds the arena in canonical order from an exact snapshot, so live
+ * edits stay deterministic and rollback-safe. Snapshots carry the config and the pieces.
+ * ol_set_config: change physics (same mode). ol_add_car_custom: car with a custom hitbox and wheels
+ * (sizes 10..400 uu, wheel radius 4..60). ol_add_static_mesh: add a collision piece (triangle soup, uu,
+ * tri_count * 9 floats). Return 0 / car id on success, < 0 on error. */
+OL_EXPORT(ol_set_config)      int         ol_set_config(ol_sim* sim, const ol_config* cfg);
+OL_EXPORT(ol_get_config)      void        ol_get_config(ol_sim* sim, ol_config* out);
+OL_EXPORT(ol_add_car_custom)  int32_t     ol_add_car_custom(ol_sim* sim, const ol_hitbox_info* hitbox, uint32_t team);
+OL_EXPORT(ol_add_static_mesh) int         ol_add_static_mesh(ol_sim* sim, const float* tris, uint32_t tri_count);
+OL_EXPORT(ol_clear_static_meshes) int     ol_clear_static_meshes(ol_sim* sim);
 
 /* Geometry for rendering. ol_get_hitbox: 0 ok. ol_get_pads: writes up to cap pads, returns count
  * (same order as ol_state.pad_active). */

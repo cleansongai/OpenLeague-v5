@@ -87,16 +87,24 @@ _Last updated: 2026-12-28_
 - [ ] Better canopy/body art pass, more decals, custom paint picker
 - [ ] Load garage items from mods (Phase 5 `.olmod` cars)
 
-### Phase 4: Built-in bots
-- Rule-based bot with difficulty tiers (ball-chase → rotate/shadow → aerial attempts)
-- Later: a trained neural bot (ONNX, run with onnxruntime-web). RLGym can train on RocketSim, so the physics match.
+### Phase 4: Built-in bots ✅ (2026-12-28)
+- [x] Rule-based bots in `web/src/bots.ts`: Rookie / Pro / All-Star (ball-path intercepts, arrival timing, shots, front flips, speed flips, All-Star aerials, landing recovery, unstick)
+- [x] Team play: first-to-ball attacks, others shadow; 1v1, 2v2, 3v3 matches with bot teammates and opponents
+- [x] Match rules: 3 s kickoff countdown, 2/5/10 min clock, sudden-death overtime, rematch
+- [x] Headless tests (`web/sim/bots_test.ts`): 24 fixed shooting drills per tier (Pro 18, All-Star 17, Rookie 2), All-Star beats Rookie head to head, no roof landings, no stuck bots, deterministic
+- [ ] All-Star is only marginally better than Pro: needs smarter shot selection, better aerials, boost management
+- [ ] Trained neural bot (ONNX)
 
-### Phase 5: Creative mode
-- **Car builder:** import glTF, set the hitbox, tune physics values
-- **Physics panel:** live sliders for every constant, saved as a preset
-- **Arena builder:** place modular pieces, mark goals and boost pads, generate collision meshes
-- **Game-mode scripting:** Lua (or WASM) in a sandbox with access to the game API only
-- `.olmod` export/import ([spec](docs/mod-format.md)), with an official-asset fingerprint check on packaging (§7)
+### Phase 5: Creative mode ✅ first version (2026-12-28)
+- [x] Sim API v1: `ol_set_config` (live physics), `ol_add_car_custom` (custom hitbox), `ol_add_static_mesh` (arena pieces). All rebuild the arena in canonical order so edits stay deterministic and rollback-exact; snapshots carry config and pieces (`sim/tests/creative.c`, native == WASM)
+- [x] Physics panel: 7 presets + 10 sliders + flags, applied live
+- [x] Car builder: hitbox size, ride height, wheel radii from any base body; import a .glb look fitted to the hitbox; hitbox outline in the preview
+- [x] Arena builder: top-down drag-and-drop editor with blocks, ramps, kickers, pillars and walls (what you see is the exact collision)
+- [x] Lua game modes (fengari, sandboxed: safe libs only, instruction budget, seeded random) with 3 examples (`web/sim/script_test.ts`)
+- [x] `.olmod` export/import (zip + sha256 manifest, value clamping, no executables), copy/paste as text, official-asset fingerprint refusal hook (`openleague.official-fingerprints`, filled by AssetKit later)
+- [ ] Custom boost pad layouts, goals and arena shells; more piece types (curves, half-pipes)
+- [ ] Rewind with scripts (needs script state in snapshots)
+- [ ] glTF import for arena visuals; mod thumbnails
 
 ### → v1.0 release = Phases 0–5, with AssetKit available as an optional download
 

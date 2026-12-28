@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>OpenLeague freeplay</title>
-<meta name="claude:search" content="OpenLeague is an open-source rocket-car soccer sandbox that runs in the browser. Drive a car with keyboard or gamepad around a night-lit stadium, boost, jump, fly and hit a giant ball into the goals, with ball cam, ball prediction, rewind and an optional bot opponent. It is a free physics-faithful freeplay mode in the style of car soccer games.">
+<meta name="claude:search" content="OpenLeague is an open-source rocket-car soccer game that runs in the browser. Drive, boost, jump and fly in a night-lit stadium with keyboard or gamepad, play freeplay or 1v1 to 3v3 matches against bots of three difficulties, and customise cars in a garage. A creative mode lets you change physics, build custom cars, place ramps and blocks in the arena, write Lua game modes and share them as mod files, like a car soccer sandbox with a level editor.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
 <style>
@@ -63,6 +63,12 @@ kbd{font:600 12px Inter,sans-serif;color:var(--ink);background:rgba(255,255,255,
 #timeline{position:absolute;left:50%;bottom:24px;transform:translateX(-50%);width:min(520px,70vw);height:8px;background:rgba(255,255,255,.18);border-radius:4px}
 #timeline-bar{height:100%;width:0;background:#fff;border-radius:4px}
 #timeline::before{content:"Rewind  [ ]";position:absolute;bottom:14px;left:0;font-size:13px;color:var(--dim)}
+#clock{position:absolute;top:58px;left:50%;transform:translateX(-50%);background:var(--panel);padding:2px 12px;border-radius:8px;font-size:18px;font-variant-numeric:tabular-nums}
+#countdown{position:absolute;top:30%;left:50%;transform:translate(-50%,-50%);font-size:120px;font-weight:700;text-shadow:0 6px 30px rgba(0,0,0,.6)}
+#banner{position:absolute;top:34%;left:50%;transform:translate(-50%,-50%);display:grid;gap:6px;text-align:center;background:var(--panel);padding:20px 34px;border-radius:16px}
+#banner b{font-size:44px}#banner span{color:var(--dim);font:15px Inter,sans-serif}
+#mode{position:absolute;left:14px;top:14px;font-size:13px;color:var(--dim);background:var(--panel);padding:3px 8px;border-radius:6px}
+#script-status{position:absolute;left:14px;top:42px;font-size:13px;color:#ffd27a;background:var(--panel);padding:3px 8px;border-radius:6px;max-width:min(520px,60vw)}
 #help{position:absolute;top:56px;right:14px;width:min(380px,calc(100vw - 28px));background:var(--panel);border-radius:12px;padding:12px 14px;pointer-events:auto;font-family:Inter,sans-serif}
 #help h2{margin:0 0 6px;font-size:16px}
 #help .keys{grid-template-columns:1fr}
@@ -73,6 +79,11 @@ body[data-goal=orange] #hud{box-shadow:inset 0 0 120px rgba(255,138,28,.7)}
 </style>
 <div id="hud">
   <div id="score"></div>
+  <div id="clock" hidden></div>
+  <div id="countdown" hidden></div>
+  <div id="banner" hidden></div>
+  <div id="mode"></div>
+  <div id="script-status" hidden></div>
   <div id="speed"></div>
   <div id="boost"><svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="52" fill="rgba(10,16,28,.7)" stroke="rgba(255,255,255,.15)" stroke-width="10"/><circle id="boost-ring" cx="60" cy="60" r="52" fill="none" stroke="#ff8a1c" stroke-width="10" stroke-linecap="round"/></svg><div id="boost-num"></div></div>
   <div id="cam"></div><div id="pad"></div>
@@ -109,6 +120,23 @@ body[data-goal=orange] #hud{box-shadow:inset 0 0 120px rgba(255,138,28,.7)}
 .toggles{display:grid;gap:8px}.toggle{display:flex;gap:10px;align-items:center;min-height:40px;cursor:pointer}
 .toggle input{width:20px;height:20px;accent-color:var(--orange)}
 .hint{color:var(--dim);font-size:14px;margin:14px 0 0}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:8px 28px}
+.cols h3,.sub h3{margin:14px 0 6px;font:700 15px "Space Grotesk",sans-serif}.cols h3:first-child{margin-top:0}
+.subnav{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid rgba(255,255,255,.08)}
+.menu-card .subnav button{min-height:36px;padding:6px 11px;font-size:13px}
+.arena-ed{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}
+@media(max-width:720px){.arena-ed{grid-template-columns:minmax(0,1fr)}}
+#field{width:100%;max-height:62vh;background:#0b1220;border-radius:12px;touch-action:none}
+#field .pitch{fill:#1d6b3a;stroke:#cfe0f5;stroke-width:30}#field .line{fill:none;stroke:rgba(255,255,255,.6);stroke-width:24}
+#field .goal.blue{fill:rgba(47,124,246,.6)}#field .goal.orange{fill:rgba(255,138,28,.6)}
+#field .piece{fill:#d9dfe8;stroke:#2f7cf6;stroke-width:30;cursor:grab}#field .piece.sel{fill:#ffd27a;stroke:#ff8a1c;stroke-width:50}
+#field .arrow{fill:none;stroke:#15181f;stroke-width:40;pointer-events:none}
+.menu-card textarea{width:100%;min-height:220px;margin:10px 0;font:13px/1.45 ui-monospace,Menlo,Consolas,monospace;color:var(--ink);background:#0b1220;border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:10px}
+#mod-text{min-height:70px}
+.filebtn{position:relative;overflow:hidden;font:600 14px Inter,sans-serif;background:rgba(255,255,255,.07);border-radius:9px;padding:9px 13px;min-height:40px;cursor:pointer;display:inline-flex;align-items:center}
+.filebtn input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.field{display:grid;gap:4px;max-width:420px}.field input{font:16px Inter,sans-serif;color:var(--ink);background:#0b1220;border:1px solid rgba(255,255,255,.15);border-radius:8px;padding:9px 10px}
+.hint code{font-size:12px;background:rgba(255,255,255,.08);padding:1px 4px;border-radius:4px}
 </style>
 <div id="menu" hidden></div>
 
@@ -126,7 +154,11 @@ body[data-goal=orange] #hud{box-shadow:inset 0 0 120px rgba(255,138,28,.7)}
 }
 </script>
 <script type="importmap">
-{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js" } }
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+  "fflate": "https://cdn.jsdelivr.net/npm/fflate@0.8.2/esm/browser.js"
+} }
 </script>
 <script type="module" src="src/main.js"></script>
 </body>

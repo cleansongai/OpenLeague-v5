@@ -1,4 +1,4 @@
-# Sim Interface (v0)
+# Sim Interface (v1)
 
 The only boundary between the clients (web, desktop, bots, editor) and the physics backends (RocketSim fork, Rust core). Clients must not include backend headers.
 
@@ -8,7 +8,7 @@ The only boundary between the clients (web, desktop, bots, editor) and the physi
 - Units: Unreal units (uu), uu/s and radians, matching the community references.
 - All state can be serialized, so snapshots, replays and rollback work.
 
-## C ABI (v0, implemented)
+## C ABI (v1, implemented)
 
 The real header is [`sim/interface/ol_sim.h`](../sim/interface/ol_sim.h); TypeScript bindings are
 [`web/sim/openleague-sim.ts`](../web/sim/openleague-sim.ts).
@@ -20,7 +20,8 @@ The real header is [`sim/interface/ol_sim.h`](../sim/interface/ol_sim.h); TypeSc
 | Reading | `ol_get_state` (no side effects), `ol_poll_events` (goal / bump / demo), `ol_state_hash` (same on every platform) |
 | Writing | `ol_set_ball`, `ol_set_car` (freeplay, training packs) |
 | Rollback | `ol_snapshot`, `ol_restore` (bit-exact, same build only) |
-| Rendering | `ol_arena_mesh_tri_count`, `ol_arena_mesh_verts` (the generated arena collision as triangles) |
+| Creative (v1) | `ol_set_config`, `ol_get_config`, `ol_add_car_custom`, `ol_add_static_mesh`, `ol_clear_static_meshes` |
+| Rendering | `ol_arena_mesh_tri_count`, `ol_arena_mesh_verts`, `ol_get_pads`, `ol_get_hitbox` |
 
 Determinism is tested natively and in WebAssembly, and the two builds are bit-identical. See [`sim/README.md`](../sim/README.md).
 

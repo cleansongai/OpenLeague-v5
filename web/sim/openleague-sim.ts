@@ -94,6 +94,11 @@ interface Exports {
   ol_state_hash(sim: number): bigint;
   ol_poll_events(sim: number, out: number, cap: number): number;
   ol_get_hitbox(hitbox: number, out: number): number;
+  ol_set_config(sim: number, cfg: number): number;
+  ol_get_config(sim: number, out: number): void;
+  ol_add_car_custom(sim: number, hitbox: number, team: number): number;
+  ol_add_static_mesh(sim: number, tris: number, count: number): number;
+  ol_clear_static_meshes(sim: number): number;
   ol_get_pads(sim: number, out: number, cap: number): number;
   ol_arena_mesh_tri_count(): number;
   ol_arena_mesh_verts(): number;
@@ -175,28 +180,37 @@ export class OpenLeagueSim {
   get backend(): string { return this.cstr(this.x.ol_backend_name()); }
   get apiVersion(): number { return this.x.ol_api_version(); }
 
-  defaultConfig(mode: number = Mode.Soccar): Config {
-    const p = this.x.ol_alloc(CONFIG);
-    this.x.ol_config_default(p, mode);
+  /** @internal */ readConfig(p: number): Config {
     const v = this.view(p, CONFIG);
     const cfg: Partial<Config> = { mode: v.getUint32(0, true) };
     CONFIG_FLOATS.forEach((k, i) => { (cfg as Record<string, number>)[k] = v.getFloat32(4 + i * 4, true); });
     cfg.unlimitedFlips = v.getUint8(60) !== 0;
     cfg.unlimitedDoubleJumps = v.getUint8(61) !== 0;
     cfg.demosEnabled = v.getUint8(62) !== 0;
-    this.x.ol_free(p);
     return cfg as Config;
   }
 
-  createArena(config?: Partial<Config>): Arena {
-    const full = { ...this.defaultConfig(config?.mode ?? Mode.Soccar), ...config };
-    const p = this.x.ol_alloc(CONFIG);
+  /** @internal */ writeConfig(p: number, full: Config) {
     const v = this.view(p, CONFIG);
     v.setUint32(0, full.mode, true);
     CONFIG_FLOATS.forEach((k, i) => v.setFloat32(4 + i * 4, full[k] as number, true));
     v.setUint8(60, full.unlimitedFlips ? 1 : 0);
     v.setUint8(61, full.unlimitedDoubleJumps ? 1 : 0);
     v.setUint8(62, full.demosEnabled ? 1 : 0);
+  }
+
+  defaultConfig(mode: number = Mode.Soccar): Config {
+    const p = this.x.ol_alloc(CONFIG);
+    this.x.ol_config_default(p, mode);
+    const cfg = this.readConfig(p);
+    this.x.ol_free(p);
+    return cfg;
+  }
+
+  createArena(config?: Partial<Config>): Arena {
+    const full = { ...this.defaultConfig(config?.mode ?? Mode.Soccar), ...config };
+    const p = this.x.ol_alloc(CONFIG);
+    this.writeConfig(p, full);
     const sim = this.x.ol_create(p);
     this.x.ol_free(p);
     if (!sim) throw new Error('ol_create failed');
@@ -254,6 +268,46 @@ export class Arena {
     return id;
   }
   removeCar(id: number) { this.m.x.ol_remove_car(this.sim, id); }
+
+  /** Car with a custom hitbox and wheels (car builder). Sizes 10..400 uu, wheel radius 4..60. */
+  addCarCustom(h: HitboxInfo, team: number = Team.Blue): number {
+    const p = this.m.x.ol_alloc(64), v = this.m.view(p, 64);
+    const f = [...h.size, ...h.offset, h.frontWheel.radius, h.frontWheel.suspensionRest, ...h.frontWheel.offset,
+      h.backWheel.radius, h.backWheel.suspensionRest, ...h.backWheel.offset];
+    f.forEach((x, i) => v.setFloat32(i * 4, x, true));
+    const id = this.m.x.ol_add_car_custom(this.sim, p, team);
+    this.m.x.ol_free(p);
+    if (id < 0) throw new Error(`addCarCustom failed (${id})`);
+    return id;
+  }
+
+  /** Change physics live (same mode). Rebuilds the arena deterministically; state is kept. */
+  setConfig(cfg: Partial<Config>) {
+    const full = { ...this.getConfig(), ...cfg };
+    const p = this.m.x.ol_alloc(CONFIG);
+    this.m.writeConfig(p, full);
+    const r = this.m.x.ol_set_config(this.sim, p);
+    this.m.x.ol_free(p);
+    if (r !== 0) throw new Error(`setConfig failed (${r})`);
+  }
+  getConfig(): Config {
+    const p = this.m.x.ol_alloc(CONFIG);
+    this.m.x.ol_get_config(this.sim, p);
+    const c = this.m.readConfig(p);
+    this.m.x.ol_free(p);
+    return c;
+  }
+
+  /** Add a static collision piece (triangle soup in uu, 9 floats per triangle). */
+  addStaticMesh(tris: Float32Array) {
+    const n = Math.floor(tris.length / 9);
+    const p = this.m.x.ol_alloc(n * 36);
+    new Float32Array(this.m.x.memory.buffer, p, n * 9).set(tris.subarray(0, n * 9));
+    const r = this.m.x.ol_add_static_mesh(this.sim, p, n);
+    this.m.x.ol_free(p);
+    if (r !== 0) throw new Error(`addStaticMesh failed (${r})`);
+  }
+  clearStaticMeshes() { this.m.x.ol_clear_static_meshes(this.sim); }
   resetKickoff(seed = 0) { this.m.x.ol_reset_kickoff(this.sim, seed); }
 
   setInput(carId: number, input: Input) {

@@ -11,7 +11,7 @@ let failures = 0;
 const check = (ok: boolean, msg: string) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${msg}`); if (!ok) failures++; };
 
 const sim = await OpenLeagueSim.load(await readFile(wasmPath));
-check(sim.backend === 'rocketsim', `backend = ${sim.backend}, api v${sim.apiVersion}`);
+check(sim.backend === 'rocketsim' && sim.apiVersion === 1, `backend = ${sim.backend}, api v${sim.apiVersion}`);
 
 // 1) smoke
 {
@@ -29,6 +29,26 @@ check(sim.backend === 'rocketsim', `backend = ${sim.backend}, api v${sim.apiVers
   check(pads.length === 34 && pads.filter(p => p.big).length === 6, `pads: ${pads.length} (${pads.filter(p => p.big).length} big)`);
   check(Math.abs(hb.size[0] - 120.5) < 0.1 && hb.backWheel.radius > hb.frontWheel.radius, `octane hitbox ${hb.size.map(n => n.toFixed(1)).join(' x ')}`);
   check(sim.arenaMesh().length / 9 > 100, `arena mesh: ${sim.arenaMesh().length / 9} triangles`);
+  arena.destroy();
+}
+
+// 1b) creative API through JS
+{
+  const arena = sim.createArena();
+  const box = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number) => {
+    const v = [[x0,y0,z0],[x1,y0,z0],[x1,y1,z0],[x0,y1,z0],[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]];
+    const f = [[0,1,2],[0,2,3],[4,6,5],[4,7,6],[0,4,5],[0,5,1],[1,5,6],[1,6,2],[2,6,7],[2,7,3],[3,7,4],[3,4,0]];
+    return new Float32Array(f.flatMap((t) => t.flatMap((i) => v[i])));
+  };
+  arena.addStaticMesh(box(-500, -500, 0, 500, 500, 400));
+  const hb = sim.hitbox(Hitbox.Octane); hb.size = [150, 90, 34];
+  arena.addCarCustom(hb, Team.Blue);
+  arena.setConfig({ gravityZ: -325 });
+  const s0 = arena.getState();
+  arena.setBall({ ...s0.ball, pos: [0, 0, 900], vel: [0, 0, -1] });
+  arena.step(1800); // low gravity: give it 15 s to settle
+  const z = arena.getState().ball.pos[2];
+  check(Math.abs(arena.getConfig().gravityZ + 325) < 1e-3 && Math.abs(z - 491.25) < 5, `creative: half gravity, ball lands on a box piece (z=${z.toFixed(1)})`);
   arena.destroy();
 }
 
