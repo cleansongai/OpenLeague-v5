@@ -1,0 +1,3 @@
+[submodule "sim/rocketsim/upstream"]
+	path = sim/rocketsim/upstream
+	url = https://github.com/ZealanL/RocketSim

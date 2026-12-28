@@ -1,0 +1,13 @@
+diff --git a/libsrc/bullet3-3.24/BulletCollision/BroadphaseCollision/btRSBroadphase.cpp b/libsrc/bullet3-3.24/BulletCollision/BroadphaseCollision/btRSBroadphase.cpp
+index 1eb7d88d..ae8b6d46 100644
+--- a/libsrc/bullet3-3.24/BulletCollision/BroadphaseCollision/btRSBroadphase.cpp
++++ b/libsrc/bullet3-3.24/BulletCollision/BroadphaseCollision/btRSBroadphase.cpp
+@@ -220,6 +220,8 @@ btBroadphaseProxy* btRSBroadphase::createProxy(const btVector3& aabbMin, const b
+ 		isStatic, 
+ 		cellIdx, iIdx, jIdx, kIdx
+ 	);
++	// OpenLeague: stable unique ID (by handle slot) so Bullet's deterministic contact ordering works
++	proxy->m_uniqueId = newHandleIndex + 2;
+ 
+ 	if (isStatic) {
+ 		_UpdateCellsStatic<true>(this, proxy);

@@ -1,0 +1,27 @@
+name: sim
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install WASI SDK
+        run: |
+          curl -sSL -o wasi-sdk.tgz https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-25/wasi-sdk-25.0-x86_64-linux.tar.gz
+          mkdir -p "$RUNNER_TEMP/wasi" && tar xzf wasi-sdk.tgz -C "$RUNNER_TEMP/wasi"
+          echo "WASI_SDK_PATH=$RUNNER_TEMP/wasi/wasi-sdk-25.0-x86_64-linux" >> "$GITHUB_ENV"
+      - name: Build and test (native + WASM, cross-platform hash check)
+        run: sim/test.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openleague_sim.wasm
+          path: build/wasm/openleague_sim.wasm

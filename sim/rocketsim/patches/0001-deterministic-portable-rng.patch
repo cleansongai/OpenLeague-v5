@@ -1,0 +1,125 @@
+diff --git a/src/Math/Math.cpp b/src/Math/Math.cpp
+index 8116de2c..3d0d92d3 100644
+--- a/src/Math/Math.cpp
++++ b/src/Math/Math.cpp
+@@ -43,23 +43,22 @@ btVector3 Math::RoundVec(btVector3 vec, float precision) {
+ 
+ int Math::RandInt(int min, int max, int seed) {
+ 	if (seed != -1) {
+-		std::default_random_engine tempEngine = std::default_random_engine(seed);
++		std::minstd_rand tempEngine = std::minstd_rand((uint32_t)seed + 1); // OpenLeague: portable, never seed 0
+ 		return min + (tempEngine() % (max - min));
+ 	} else {
+-		std::default_random_engine& randEngine = GetRandEngine();
++		std::minstd_rand& randEngine = GetRandEngine();
+ 		return min + (randEngine() % (max - min));
+ 	}
+ }
+ 
+ float Math::RandFloat(float min, float max) {
+-	std::default_random_engine& randEngine = GetRandEngine();
++	std::minstd_rand& randEngine = GetRandEngine();
+ 	return min + ((randEngine() / (float)randEngine.max()) * (max - min));
+ }
+ 
+-std::default_random_engine& Math::GetRandEngine() {
+-	static thread_local auto hashThreadID = std::hash<std::thread::id>();
+-	static thread_local uint64_t seed = RS_CUR_MS() + hashThreadID(std::this_thread::get_id());
+-	static thread_local std::default_random_engine randEngine = std::default_random_engine(seed);
++std::minstd_rand& Math::GetRandEngine() {
++	// OpenLeague: fixed seed instead of wall-clock time, so simulations are reproducible
++	static thread_local std::minstd_rand randEngine = std::minstd_rand(1);
+ 	return randEngine;
+ }
+ 
+diff --git a/src/Math/Math.h b/src/Math/Math.h
+index 4ddc6a1f..e1b0c69c 100644
+--- a/src/Math/Math.h
++++ b/src/Math/Math.h
+@@ -18,7 +18,7 @@ namespace Math {
+ 
+ 	float RandFloat(float min = 0, float max = 1);
+ 
+-	std::default_random_engine& GetRandEngine();
++	std::minstd_rand& GetRandEngine(); // OpenLeague: portable engine
+ 
+ 	float WrapNormalizeFloat(float val, float minmax);
+ 
+diff --git a/src/Sim/Arena/Arena.cpp b/src/Sim/Arena/Arena.cpp
+index a13cee0e..5e93aa48 100644
+--- a/src/Sim/Arena/Arena.cpp
++++ b/src/Sim/Arena/Arena.cpp
+@@ -56,7 +56,7 @@ Car* Arena::AddCar(Team team, const CarConfig& config) {
+ 	_AddCarFromPtr(car);
+ 
+ 	car->_BulletSetup(gameMode, &_bulletWorld, _mutatorConfig);
+-	car->Respawn(gameMode, -1, _mutatorConfig.carSpawnBoostAmount);
++	car->Respawn(gameMode, (int)(car->id & 0x7FFFFFFF), _mutatorConfig.carSpawnBoostAmount); // OpenLeague: deterministic
+ 
+ 	return car;
+ }
+@@ -123,16 +123,20 @@ void Arena::ResetToRandomKickoff(int seed) {
+ 
+ 	auto kickoffOrder = KICKOFF_ORDER_TEMPLATE;
+ 
+-	std::default_random_engine* randEngine;
++	std::minstd_rand* randEngine;
+ 	if (seed == -1) {
+ 		randEngine = &Math::GetRandEngine();
+ 	} else {
+-		randEngine = new std::default_random_engine(seed);
++		randEngine = new std::minstd_rand((uint32_t)seed + 1);
+ 	}
+ 
+ 	int locationAmount = (gameMode == GameMode::HEATSEEKER) ? CAR_SPAWN_LOCATION_AMOUNT_HEATSEEKER : CAR_SPAWN_LOCATION_AMOUNT;
+ 
+-	std::shuffle(kickoffOrder.begin(), kickoffOrder.begin() + locationAmount, *randEngine);
++	// OpenLeague: explicit Fisher-Yates so every platform gets the same order
++	for (int i = locationAmount - 1; i > 0; i--) {
++		int j = (int)((*randEngine)() % (uint32_t)(i + 1));
++		std::swap(kickoffOrder[i], kickoffOrder[j]);
++	}
+ 
+ 	const CarSpawnPos* CAR_SPAWN_LOCATIONS = CAR_SPAWN_LOCATIONS_SOCCAR;
+ 	const CarSpawnPos* CAR_RESPAWN_LOCATIONS = CAR_RESPAWN_LOCATIONS_SOCCAR;
+@@ -150,6 +154,10 @@ void Arena::ResetToRandomKickoff(int seed) {
+ 	std::vector<Car*> blueCars, orangeCars;
+ 	for (Car* car : _cars)
+ 		((car->team == Team::BLUE) ? blueCars : orangeCars).push_back(car);
++	// OpenLeague: _cars is an unordered_set of pointers, so order by ID for reproducible kickoffs
++	auto byID = [](Car* a, Car* b) { return a->id < b->id; };
++	std::sort(blueCars.begin(), blueCars.end(), byID);
++	std::sort(orangeCars.begin(), orangeCars.end(), byID);
+ 
+ 	int numCarsAtRespawnPos[CAR_RESPAWN_LOCATION_AMOUNT] = {};
+ 
+@@ -550,7 +558,10 @@ void Arena::Serialize(DataStreamOut& out) const {
+ 
+ 	{ // Serialize cars
+ 		out.Write<uint32_t>(_cars.size());
+-		for (auto car : _cars) {
++		// OpenLeague: write cars in ID order so snapshots are byte-identical and restores rebuild the world in the same order
++		std::vector<Car*> sortedCars(_cars.begin(), _cars.end());
++		std::sort(sortedCars.begin(), sortedCars.end(), [](Car* a, Car* b) { return a->id < b->id; });
++		for (auto car : sortedCars) {
+ 			out.Write(car->team);
+ 			out.Write(car->id);
+ 			car->Serialize(out);
+diff --git a/src/Sim/Car/Car.cpp b/src/Sim/Car/Car.cpp
+index 417ad9d2..25ded0cc 100644
+--- a/src/Sim/Car/Car.cpp
++++ b/src/Sim/Car/Car.cpp
+@@ -82,7 +82,12 @@ void Car::_PreTickUpdate(GameMode gameMode, float tickTime, const MutatorConfig&
+ 		if (_internalState.isDemoed) {
+ 			_internalState.demoRespawnTimer = RS_MAX(_internalState.demoRespawnTimer - tickTime, 0);
+ 			if (_internalState.demoRespawnTimer == 0)
+-				Respawn(gameMode, -1, mutatorConfig.carSpawnBoostAmount);
++			{ // OpenLeague: deterministic, snapshot-safe respawn seed
++				uint32_t px, py; // read the rigid body: _internalState.pos is only refreshed by GetState()
++				float fx = _rigidBody.getWorldTransform().m_origin.x(), fy = _rigidBody.getWorldTransform().m_origin.y();
++				memcpy(&px, &fx, 4); memcpy(&py, &fy, 4);
++				Respawn(gameMode, (int)((id * 2654435761u ^ px ^ (py << 1)) & 0x7FFFFFFF), mutatorConfig.carSpawnBoostAmount);
++			}
+ 
+ 			// Disable rigidbody simulation
+ 			_rigidBody.m_activationState1 = DISABLE_SIMULATION;

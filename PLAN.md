@@ -55,11 +55,16 @@ _Last updated: 2026-12-28_
 - [ ] Get the mod exception reviewed before v1
 - [ ] Trademark sanity check on the name "OpenLeague"
 
-### Phase 1: Sim in the browser
-- Sim interface spec plus bindings
-- RocketSim → WASM through Emscripten. Single-threaded first; threads later, which need the COOP/COEP headers.
-- Deterministic 120 Hz loop, headless test runner, golden-state snapshots
-- Replay format: initial state plus per-tick inputs
+### Phase 1: Sim in the browser ✅ (2026-12-28)
+- [x] Sim interface (`sim/interface/ol_sim.h`) plus TypeScript bindings (`web/sim/openleague-sim.ts`)
+- [x] RocketSim fork as a pristine submodule plus 4 build-time patches (`sim/rocketsim/patches/`)
+- [x] OpenLeague's own generated arena collision (no game files)
+- [x] RocketSim → WASM via the WASI SDK (1.1 MB, ~260× real time for a 2v2 in Node). Single-threaded for now.
+- [x] Deterministic 120 Hz: reproducible runs, bit-exact snapshot/restore, **native x86-64 == WASM bit for bit**
+- [x] Replay format v1 (`docs/replay-format.md`) and a golden replay test across platforms
+- [x] CI: `.github/workflows/sim.yml`
+- Notes for later: report the solver-timestep first-tick issue upstream; tune the arena ramp radius in Phase 2;
+  the parity harness (§6) can reuse the golden replays.
 
 ### Phase 2: Web client (playable freeplay)
 - Renderer: WebGPU with a WebGL2 fallback

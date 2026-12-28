@@ -1,0 +1,77 @@
+diff --git a/libsrc/bullet3-3.24/BulletCollision/BroadphaseCollision/btRSBroadphase.cpp b/libsrc/bullet3-3.24/BulletCollision/BroadphaseCollision/btRSBroadphase.cpp
+index 1eb7d88d..4fa69c86 100644
+--- a/libsrc/bullet3-3.24/BulletCollision/BroadphaseCollision/btRSBroadphase.cpp
++++ b/libsrc/bullet3-3.24/BulletCollision/BroadphaseCollision/btRSBroadphase.cpp
+@@ -30,7 +30,12 @@ subject to the following restrictions:
+ #include <iostream>
+ #include <mutex>
+ 
++#if defined(__wasm__) && !defined(__cpp_exceptions)
++// OpenLeague: no C++ exceptions in WebAssembly builds, so log and abort
++#define THROW_ERR(msg) { std::string fullMsg = std::string() + "btRSBroadphase fatal error: " msg; std::cerr << fullMsg << std::endl; abort(); }
++#else
+ #define THROW_ERR(msg) { std::string fullMsg = std::string() + "btRSBroadphase fatal error: " msg; std::cout << msg << std::endl; throw std::runtime_error(fullMsg); }
++#endif
+ 
+ void btRSBroadphase::validate() {
+ 	for (int i = 0; i < m_numHandles; i++) {
+diff --git a/src/Framework.h b/src/Framework.h
+index 16539af6..8085d9cc 100644
+--- a/src/Framework.h
++++ b/src/Framework.h
+@@ -64,12 +64,29 @@ typedef uint8_t byte;
+ 
+ #define RS_WARN(s) RS_LOG("ROCKETSIM WARNING: " << s)
+ 
++#if defined(__wasi__) && !defined(_REENTRANT)
++// OpenLeague: single-threaded WebAssembly has no std::mutex; initialization can't race there anyway
++struct RsNullMutex { void lock() {} void unlock() {} };
++#define RS_MUTEX_T RsNullMutex
++#else
++#define RS_MUTEX_T std::mutex
++#endif
++
++#if defined(__wasm__) && !defined(__cpp_exceptions)
++// OpenLeague: WebAssembly builds have no C++ exceptions, so log and abort instead
++#define RS_ERR_CLOSE(s) { \
++	std::string _errorStr = RS_STR("ROCKETSIM FATAL ERROR: " << s); \
++	std::cerr << _errorStr << std::endl; \
++	abort(); \
++}
++#else
+ #define RS_ERR_CLOSE(s) { \
+ 	std::string _errorStr = RS_STR("ROCKETSIM FATAL ERROR: " << s); \
+ 	RS_LOG(_errorStr); \
+ 	throw std::runtime_error(_errorStr); \
+ 	exit(EXIT_FAILURE); \
+ }
++#endif
+ 
+ #define RS_ALIGN_16 alignas(16)
+ 
+diff --git a/src/RocketSim.cpp b/src/RocketSim.cpp
+index 2274167e..a93e3fd0 100644
+--- a/src/RocketSim.cpp
++++ b/src/RocketSim.cpp
+@@ -7,7 +7,7 @@
+ using namespace RocketSim;
+ 
+ std::filesystem::path RocketSim::_collisionMeshesFolder = {};
+-std::mutex RocketSim::_beginInitMutex = {};
++RS_MUTEX_T RocketSim::_beginInitMutex = {};
+ 
+ struct MeshHashSet {
+ 	std::unordered_map<uint32_t, int> hashes;
+diff --git a/src/RocketSim.h b/src/RocketSim.h
+index 58056111..35397cd4 100644
+--- a/src/RocketSim.h
++++ b/src/RocketSim.h
+@@ -22,7 +22,7 @@ namespace RocketSim {
+ 	typedef std::vector<byte> FileData;
+ 
+ 	extern std::filesystem::path _collisionMeshesFolder;
+-	extern std::mutex _beginInitMutex;
++	extern RS_MUTEX_T _beginInitMutex;
+ 
+ 	void Init(std::filesystem::path collisionMeshesFolder, bool silent = false);
+ 

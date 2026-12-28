@@ -1,0 +1,32 @@
+diff --git a/libsrc/bullet3-3.24/LinearMath/btScalar.h b/libsrc/bullet3-3.24/LinearMath/btScalar.h
+index 927f3e97..3af23b39 100644
+--- a/libsrc/bullet3-3.24/LinearMath/btScalar.h
++++ b/libsrc/bullet3-3.24/LinearMath/btScalar.h
+@@ -115,6 +115,9 @@ inline int btIsDoublePrecision()
+ #ifdef __clang__
+ #define __BT_DISABLE_SSE__
+ #endif
++#if defined(OL_SCALAR_ONLY) // OpenLeague: scalar math only, for bit-identical results across CPUs and WASM
++#define __BT_DISABLE_SSE__
++#endif
+ #ifndef __BT_DISABLE_SSE__
+ 			#if _MSC_VER>1400
+ 				#define BT_USE_SIMD_VECTOR3
+@@ -215,7 +218,7 @@ inline int btIsDoublePrecision()
+ 	//non-windows systems
+ 
+ 			#if (!defined (BT_USE_DOUBLE_PRECISION))
+-				#if defined (__i386__) || defined (__x86_64__)
++				#if (defined (__i386__) || defined (__x86_64__)) && !defined(OL_SCALAR_ONLY) // OpenLeague
+ 					#define BT_USE_SIMD_VECTOR3
+ 					#define BT_USE_SSE
+ 					//BT_USE_SSE_IN_API is enabled on Mac OSX by default, because memory is automatically aligned on 16-byte boundaries
+@@ -233,7 +236,7 @@ inline int btIsDoublePrecision()
+ 							#include <emmintrin.h>
+ 						#endif
+ 					#endif //BT_USE_SSE
+-				#elif defined( __ARM_NEON__ )
++				#elif defined( __ARM_NEON__ ) && !defined(OL_SCALAR_ONLY) // OpenLeague
+ 					#ifdef __clang__
+ 						#define BT_USE_NEON 1
+ 						#define BT_USE_SIMD_VECTOR3

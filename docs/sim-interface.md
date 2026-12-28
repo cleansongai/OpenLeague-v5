@@ -1,4 +1,4 @@
-# Sim Interface (draft v0)
+# Sim Interface (v0)
 
 The only boundary between the clients (web, desktop, bots, editor) and the physics backends (RocketSim fork, Rust core). Clients must not include backend headers.
 
@@ -8,30 +8,21 @@ The only boundary between the clients (web, desktop, bots, editor) and the physi
 - Units: Unreal units (uu), uu/s and radians, matching the community references.
 - All state can be serialized, so snapshots, replays and rollback work.
 
-## C ABI (sketch)
+## C ABI (v0, implemented)
 
-```c
-typedef struct ol_sim ol_sim;
+The real header is [`sim/interface/ol_sim.h`](../sim/interface/ol_sim.h); TypeScript bindings are
+[`web/sim/openleague-sim.ts`](../web/sim/openleague-sim.ts).
 
-typedef struct { float throttle, steer, pitch, yaw, roll;
-                 uint8_t jump, boost, handbrake; } ol_input;
+| Group | Functions |
+|---|---|
+| Setup | `ol_init`, `ol_config_default`, `ol_create`, `ol_destroy`, `ol_add_car`, `ol_remove_car`, `ol_reset_kickoff` |
+| Ticking | `ol_set_input`, `ol_step` |
+| Reading | `ol_get_state` (no side effects), `ol_poll_events` (goal / bump / demo), `ol_state_hash` (same on every platform) |
+| Writing | `ol_set_ball`, `ol_set_car` (freeplay, training packs) |
+| Rollback | `ol_snapshot`, `ol_restore` (bit-exact, same build only) |
+| Rendering | `ol_arena_mesh_tri_count`, `ol_arena_mesh_verts` (the generated arena collision as triangles) |
 
-ol_sim*  ol_create(const ol_config* cfg);        // mode, gravity, physics preset, mutators
-void     ol_destroy(ol_sim*);
-int      ol_load_arena(ol_sim*, const ol_mesh* collision, size_t n);
-uint32_t ol_add_car(ol_sim*, const ol_car_config* car, uint8_t team);
-void     ol_remove_car(ol_sim*, uint32_t car_id);
-void     ol_set_inputs(ol_sim*, const ol_input* inputs, size_t n_cars);
-void     ol_step(ol_sim*, uint32_t ticks);
-size_t   ol_get_state(const ol_sim*, ol_state* out);   // ball, cars, boost pads, tick
-int      ol_set_state(ol_sim*, const ol_state* in);     // rollback / freeplay resets
-size_t   ol_serialize(const ol_sim*, uint8_t* buf, size_t cap);
-int      ol_deserialize(ol_sim*, const uint8_t* buf, size_t len);
-void     ol_set_event_cb(ol_sim*, ol_event_cb cb, void* user); // goal, touch, demo, pad pickup
-const char* ol_backend_name(void);               // "rocketsim" | "rust-core"
-```
-
-Bindings: TypeScript (WASM) for `web/`, Rust for `sim/rust-core` tests and `desktop/`.
+Determinism is tested natively and in WebAssembly, and the two builds are bit-identical. See [`sim/README.md`](../sim/README.md).
 
 ## Physics presets
 Every constant both backends support (gravity, boost acceleration, max speeds, jump impulses, flip torques, ball radius and mass, restitution, hitbox dimensions and so on) is set through `ol_config` / `ol_car_config` from a preset file. The default preset matches the reference values; mods override individual fields.
