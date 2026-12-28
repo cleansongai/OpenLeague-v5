@@ -52,7 +52,6 @@ _Last updated: 2026-12-28_
 ### Phase 0: Foundations
 - [x] Choose licenses: GPL-3.0 for code, CC BY-SA 4.0 for art, plus a mod exception (draft)
 - [x] Confirm RocketSim's license: standard MIT, no extra clauses, compatible with GPL-3.0; notice kept in THIRD_PARTY_NOTICES.md
-- [ ] Contact ZealanL about OpenLeague's use of RocketSim (see LEGAL.md)
 - [ ] Get the mod exception reviewed before v1
 - [ ] Trademark sanity check on the name "OpenLeague"
 
