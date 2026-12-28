@@ -1,0 +1,8 @@
+# Third-party notices
+
+| Component | License | Notes |
+|---|---|---|
+| [RocketSim](https://github.com/ZealanL/RocketSim) | MIT, Copyright (c) 2022 ZealanL | Vendored as `sim/rocketsim` (submodule). Its LICENSE file must ship with every build that includes it, and it is listed on the in-game About/Credits screen. |
+| Bullet Physics (used by RocketSim) | zlib | Notice is kept in the submodule. |
+
+MIT and zlib are compatible with OpenLeague's GPL-3.0. Builds that include them are distributed under GPL-3.0, with these notices kept.

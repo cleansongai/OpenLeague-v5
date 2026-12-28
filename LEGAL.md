@@ -23,7 +23,7 @@ OpenLeague follows the same approach as OpenMW, OpenRCT2 and devilutionX: the pr
 
 ## RocketSim
 
-RocketSim is MIT-licensed, which is compatible with GPL-3.0. Its README says it contains no code from the game. It also **strongly discourages using it to make and sell a playable Rocket League clone**, and asks for compliance with Rocket League's terms of use. OpenLeague is free, but it is a playable game. So:
+RocketSim is under the standard MIT license (Copyright (c) 2022 ZealanL, no extra clauses; confirmed 2026-12-28), which is compatible with GPL-3.0. The one requirement is to keep its copyright and license notice, which `THIRD_PARTY_NOTICES.md` and the About screen cover. Its README says it contains no code from the game. It also **strongly discourages using it to make and sell a playable Rocket League clone**, and asks for compliance with Rocket League's terms of use. OpenLeague is free, but it is a playable game. So:
 
 - Contact ZealanL before shipping v1 on RocketSim, and respect the answer.
 - If the answer is no, or the project's needs conflict with the author's wishes, switch to the Rust core sooner (Plan §2).
