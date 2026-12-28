@@ -2,7 +2,66 @@
 import * as THREE from 'three';
 import type { HitboxInfo, PadInfo, SimState, Body } from '../sim/openleague-sim.ts';
 import { toThree } from './camera.ts';
-import { SHADES, ACCENTS, RIMS, FLAMES, type BodyId, type CarStyle } from './settings.ts';
+import { SHADES, ACCENTS, RIMS, FLAMES, BODIES, type BodyId, type CarStyle } from './settings.ts';
+
+// ---------- modelled cars (web/assets/cars, converted from the source STLs in assets/source/cars) ----------
+// GLBs are already in car space: uu, +x forward, +y up, +z right; body origin on the ground under its centre.
+const ARCHES: Record<string, { front: number; back: number }> = {
+  arrow: { front: 47.3, back: -46.9 }, blade: { front: 47.2, back: -46.0 }, brick: { front: 38.1, back: -37.0 },
+  pivot: { front: 39.7, back: -38.7 }, slab: { front: 44.1, back: -43.5 },
+};
+interface CarAsset { body: THREE.BufferGeometry; rim: THREE.BufferGeometry; tire: THREE.BufferGeometry; wheelRadius: number; }
+const assetCache = new Map<string, Promise<CarAsset>>();
+const sharedGeometry = new Set<THREE.BufferGeometry>(); // model geometry is shared by every car of that body
+
+function geometryOf(obj: THREE.Object3D): THREE.BufferGeometry {
+  let g: THREE.BufferGeometry | null = null;
+  obj.traverse((n) => { if (!g && (n as THREE.Mesh).isMesh) g = (n as THREE.Mesh).geometry; });
+  if (!g) throw new Error('no mesh in model');
+  return g;
+}
+
+/** Split a wheel into rim and tyre by distance from the axle, so each can take its own material. */
+function splitWheel(g: THREE.BufferGeometry) {
+  const src = g.index ? g.toNonIndexed() : g;
+  const pos = src.getAttribute('position'), nrm = src.getAttribute('normal');
+  let R = 0;
+  for (let i = 0; i < pos.count; i++) R = Math.max(R, Math.hypot(pos.getX(i), pos.getY(i)));
+  const rim: number[] = [], tire: number[] = [], rimN: number[] = [], tireN: number[] = [];
+  for (let t = 0; t < pos.count; t += 3) {
+    let r = 0;
+    for (let k = 0; k < 3; k++) r += Math.hypot(pos.getX(t + k), pos.getY(t + k)) / 3;
+    const [P, N] = r < R * 0.7 ? [rim, rimN] : [tire, tireN];
+    for (let k = 0; k < 3; k++) {
+      P.push(pos.getX(t + k), pos.getY(t + k), pos.getZ(t + k));
+      if (nrm) N.push(nrm.getX(t + k), nrm.getY(t + k), nrm.getZ(t + k));
+    }
+  }
+  const make = (p: number[], n: number[]) => {
+    const out = new THREE.BufferGeometry();
+    out.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+    if (n.length) out.setAttribute('normal', new THREE.Float32BufferAttribute(n, 3)); else out.computeVertexNormals();
+    return out;
+  };
+  return { rim: make(rim, rimN), tire: make(tire, tireN), radius: R };
+}
+
+export function loadCarAsset(name: string): Promise<CarAsset> {
+  let p = assetCache.get(name);
+  if (!p) {
+    p = import('three/addons/loaders/GLTFLoader.js').then(async ({ GLTFLoader }) => {
+      const loader = new GLTFLoader();
+      const [b, w] = await Promise.all([loader.loadAsync(`assets/cars/${name}/body.glb`), loader.loadAsync(`assets/cars/${name}/wheel.glb`)]);
+      const body = geometryOf(b.scene);
+      if (!body.getAttribute('normal')) body.computeVertexNormals();
+      const wheel = splitWheel(geometryOf(w.scene));
+      [body, wheel.rim, wheel.tire].forEach((g) => sharedGeometry.add(g));
+      return { body, rim: wheel.rim, tire: wheel.tire, wheelRadius: wheel.radius };
+    });
+    assetCache.set(name, p);
+  }
+  return p;
+}
 
 export const TEAM_COLORS = [0x2f7cf6, 0xff8a1c];
 const ARENA = { x: 4096, y: 5120, h: 2048, corner: 8064, goalW: 892.755, goalH: 642.775, goalBack: 5990 };
@@ -128,10 +187,10 @@ type P = [number, number]; // side profile points (x forward, y up) in 0..1 of l
 /** Original body profiles. Each is drawn over its hitbox; the hitbox (not the art) decides the physics. */
 const PROFILES: Record<BodyId, { pts: P[]; canopy: [number, number, number, number]; wing: boolean }> = {
   // canopy: [x centre, length, height, tilt] as fractions of hitbox length/height
-  striker: { pts: [[0, .1], [.97, .1], [1, .35], [.72, .62], [.48, 1.15], [.2, 1.1], [0, .9]], canopy: [.44, .3, .32, -.12], wing: true },
-  lancer: { pts: [[0, .12], [.98, .12], [1, .32], [.66, .55], [.42, 1.05], [.12, 1.0], [0, .78]], canopy: [.36, .32, .28, -.08], wing: true },
+  pivot: { pts: [[0, .1], [.97, .1], [1, .35], [.72, .62], [.48, 1.15], [.2, 1.1], [0, .9]], canopy: [.44, .3, .32, -.12], wing: true },
+  slab: { pts: [[0, .12], [.98, .12], [1, .32], [.66, .55], [.42, 1.05], [.12, 1.0], [0, .78]], canopy: [.36, .32, .28, -.08], wing: true },
   blade: { pts: [[0, .15], [.99, .15], [1, .3], [.6, .55], [.4, .82], [.12, .8], [0, .6]], canopy: [.36, .28, .2, -.05], wing: false },
-  dart: { pts: [[0, .1], [.9, .1], [1, .18], [.6, .7], [.35, 1.12], [.08, 1.18], [0, 1.0]], canopy: [.38, .3, .3, -.2], wing: true },
+  arrow: { pts: [[0, .1], [.9, .1], [1, .18], [.6, .7], [.35, 1.12], [.08, 1.18], [0, 1.0]], canopy: [.38, .3, .3, -.2], wing: true },
   hybrid: { pts: [[0, .1], [.97, .1], [1, .34], [.7, .58], [.45, 1.1], [.16, 1.06], [0, .85]], canopy: [.4, .3, .3, -.1], wing: true },
   brick: { pts: [[0, .08], [.95, .08], [1, .5], [.86, .75], [.7, 1.2], [.06, 1.2], [0, 1.0]], canopy: [.52, .34, .34, -.06], wing: false },
 };
@@ -156,11 +215,14 @@ export class CarModel {
   private body!: THREE.Group;
   private hb: HitboxInfo;
   private scene: THREE.Object3D;
+  private wheelHolders: THREE.Group[] = [];
+  private modelWheels: THREE.Group[] = [];
+  private disposed = false;
 
   constructor(hb: HitboxInfo, st: ResolvedStyle, scene: THREE.Object3D) {
     this.scene = scene; this.hb = hb;
     const [L, W, H] = hb.size, [ox, , oz] = hb.offset;
-    const prof = PROFILES[st.body] ?? PROFILES.striker;
+    const prof = PROFILES[st.body] ?? PROFILES.pivot;
     const body = new THREE.Group(); this.root.add(body); this.body = body;
     const back = ox - L / 2, bot = oz - H / 2;
     const at = (fx: number, fy: number): P => [back + fx * L, bot + fy * H];
@@ -219,7 +281,7 @@ export class CarModel {
         wheel.add(hub);
         const holder = new THREE.Group();
         holder.position.set(wp.offset[0], wp.radius - restZ + 1, side * (wp.offset[1] + 4));
-        holder.add(wheel); this.root.add(holder);
+        holder.add(wheel); this.root.add(holder); this.wheelHolders.push(holder);
         wheel.castShadow = true;
         this.wheels.push(wheel);
       }
@@ -235,6 +297,41 @@ export class CarModel {
     this.shadow.rotation.x = -Math.PI / 2; this.shadow.renderOrder = 1;
     scene.add(this.shadow);
     scene.add(this.root);
+    const model = BODIES.find((b) => b.id === st.body)?.model;
+    if (model) loadCarAsset(model).then((a) => { if (!this.disposed) this.applyAsset(model, a, st); })
+      .catch((e) => console.warn(`Car model ${model} failed to load; keeping the placeholder`, e));
+  }
+
+  /** Swap the placeholder for the modelled body and wheels. */
+  private applyAsset(name: string, a: CarAsset, st: ResolvedStyle) {
+    const hb = this.hb, restZ = 17;
+    const fx = hb.frontWheel.offset[0], bx = hb.backWheel.offset[0];
+    const mid = (fx + bx) / 2;                        // centre the body on the physics axles
+    const paint = new THREE.MeshStandardMaterial({ color: st.paint, metalness: 0.4, roughness: 0.32 });
+    const body = new THREE.Mesh(a.body, paint);
+    body.position.set(mid, -restZ, 0);
+    body.castShadow = true;
+    this.root.add(body);
+    this.body.visible = false;
+    for (const h of this.wheelHolders) h.visible = false;
+    // Wheels go in the model's own arches, sized to the physics wheel radius of each axle
+    const arch = ARCHES[name] ?? { front: fx - mid, back: bx - mid };
+    const tireMat = new THREE.MeshStandardMaterial({ color: 0x15161a, roughness: 0.92 });
+    const rimMat = new THREE.MeshStandardMaterial({ color: st.rim, metalness: 0.75, roughness: 0.3 });
+    const track = Math.max(hb.frontWheel.offset[1], hb.backWheel.offset[1]) + 2;
+    for (const [ax, wp] of [[arch.front, hb.frontWheel], [arch.back, hb.backWheel]] as const) {
+      const k = wp.radius / a.wheelRadius;
+      for (const side of [1, -1]) {
+        const g = new THREE.Group();
+        g.position.set(mid + ax, wp.radius - restZ + 1, side * track);
+        const spin = new THREE.Group(); g.add(spin);
+        spin.scale.set(k, k, k * side);                // mirror the left side so its rim faces out
+        spin.add(new THREE.Mesh(a.tire, tireMat), new THREE.Mesh(a.rim, rimMat));
+        spin.traverse((n) => { (n as THREE.Mesh).castShadow = true; });
+        this.root.add(g);
+        this.modelWheels.push(spin);
+      }
+    }
   }
 
   /** Replace the procedural body with an imported model, fitted to the hitbox (keeps wheels and flame). */
@@ -258,6 +355,7 @@ export class CarModel {
     this.root.position.copy(pos); this.root.quaternion.copy(quat);
     this.wheelSpin += (forwardSpeed / 14) * dt;
     for (const w of this.wheels) w.rotation.y = -this.wheelSpin;
+    for (const w of this.modelWheels) w.rotation.z = -this.wheelSpin;
     this.flame.visible = boosting && !demoed;
     if (boosting) { const s = 0.8 + 0.35 * Math.sin(t * 60) ** 2; this.flame.scale.set(1, s, 1); }
     this.shadow.visible = !demoed && pos.y < 900;
@@ -268,8 +366,9 @@ export class CarModel {
   }
 
   dispose() {
+    this.disposed = true;
     this.scene.remove(this.root); this.scene.remove(this.shadow);
-    const free = (o: THREE.Object3D) => o.traverse((n) => { const m = n as THREE.Mesh; m.geometry?.dispose(); });
+    const free = (o: THREE.Object3D) => o.traverse((n) => { const m = n as THREE.Mesh; if (m.geometry && !sharedGeometry.has(m.geometry)) m.geometry.dispose(); });
     free(this.root); free(this.shadow);
   }
 }

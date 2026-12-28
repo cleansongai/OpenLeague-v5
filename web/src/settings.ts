@@ -34,17 +34,19 @@ export const DEFAULT_CREATIVE: Creative = {
   scriptOn: false,
 };
 
-export type BodyId = 'striker' | 'lancer' | 'blade' | 'dart' | 'hybrid' | 'brick';
+export type BodyId = 'pivot' | 'slab' | 'blade' | 'arrow' | 'hybrid' | 'brick';
 
 /** Original OpenLeague bodies, one per community hitbox preset (the preset decides the physics). */
-export const BODIES: { id: BodyId; name: string; hitbox: number; blurb: string }[] = [
-  { id: 'striker', name: 'Striker', hitbox: 0, blurb: 'Balanced all-rounder' },
-  { id: 'lancer', name: 'Lancer', hitbox: 1, blurb: 'Long and low' },
-  { id: 'blade', name: 'Blade', hitbox: 2, blurb: 'Flat and wide' },
-  { id: 'dart', name: 'Dart', hitbox: 3, blurb: 'Sharp wedge nose' },
-  { id: 'hybrid', name: 'Hybrid', hitbox: 4, blurb: 'Between Striker and Lancer' },
-  { id: 'brick', name: 'Brick', hitbox: 5, blurb: 'Tall and boxy' },
+export const BODIES: { id: BodyId; name: string; hitbox: number; blurb: string; model: string | null }[] = [
+  { id: 'pivot', name: 'Pivot', hitbox: 0, blurb: 'Compact all-rounder with a hood scoop', model: 'pivot' },
+  { id: 'slab', name: 'Slab', hitbox: 1, blurb: 'Long and low, scoop and wing', model: 'slab' },
+  { id: 'blade', name: 'Blade', hitbox: 2, blurb: 'Flat, wide and sleek', model: 'blade' },
+  { id: 'arrow', name: 'Arrow', hitbox: 3, blurb: 'Low wedge with a big wing', model: 'arrow' },
+  { id: 'hybrid', name: 'Hybrid', hitbox: 4, blurb: 'Between Pivot and Slab (placeholder body)', model: null },
+  { id: 'brick', name: 'Brick', hitbox: 5, blurb: 'Tall and boxy', model: 'brick' },
 ];
+/** Bodies were renamed when the modelled cars arrived; keep old saved loadouts working. */
+const OLD_BODY_IDS: Record<string, BodyId> = { striker: 'pivot', lancer: 'slab', dart: 'arrow' };
 
 export const SHADES = [
   { name: 'Classic', blue: '#2f7cf6', orange: '#ff8a1c' },
@@ -89,7 +91,7 @@ export interface Settings {
 }
 
 export const DEFAULT_SETTINGS: Settings = {
-  car: { body: 'striker', shade: 0, accent: 0, rims: 0, flame: 0, decal: 0 },
+  car: { body: 'pivot', shade: 0, accent: 0, rims: 0, flame: 0, decal: 0 },
   camera: { ...DEFAULT_CAMERA },
   keys: {},
   ballCam: true, unlimitedBoost: true, bot: false, prediction: true,
@@ -103,9 +105,11 @@ export function loadSettings(extra: Partial<Settings> = {}): Settings {
   let saved: Partial<Settings> = {};
   try { saved = JSON.parse(localStorage.getItem(STORE) ?? '{}'); } catch { /* storage unavailable */ }
   const merged = { ...DEFAULT_SETTINGS, ...saved, ...extra };
+  const car = { ...DEFAULT_SETTINGS.car, ...saved.car, ...extra.car };
+  car.body = OLD_BODY_IDS[car.body] ?? (BODIES.some((b) => b.id === car.body) ? car.body : 'pivot');
   return {
     ...merged,
-    car: { ...DEFAULT_SETTINGS.car, ...saved.car, ...extra.car },
+    car,
     camera: { ...DEFAULT_SETTINGS.camera, ...saved.camera, ...extra.camera },
     keys: { ...saved.keys, ...extra.keys },
     creative: { ...DEFAULT_CREATIVE, ...saved.creative, ...extra.creative,

@@ -1,7 +1,7 @@
 // Build web/dist: compile each TypeScript file to a plain ES module (no bundling, readable output),
 // copy the page and the sim. Usage: node web/build.mjs [path/to/openleague_sim.wasm]
 import { transform } from 'esbuild';
-import { readFile, writeFile, mkdir, readdir, copyFile, rm } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, readdir, copyFile, rm, cp } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -25,4 +25,5 @@ for (const f of files) {
 }
 await copyFile(join(here, 'index.html'), join(dist, 'index.html'));
 await copyFile(wasm, join(dist, 'openleague_sim.wasm'));
+await cp(join(here, 'assets'), join(dist, 'assets'), { recursive: true });
 console.log(`built ${files.length} modules + index.html + wasm -> ${relative(process.cwd(), dist)}`);

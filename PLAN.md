@@ -81,10 +81,12 @@ _Last updated: 2026-12-28_
 - [ ] Tune the arena ramp radius and car visuals against reference footage
 
 ### Phase 3: Basic garage ✅ first version (2026-12-28)
-- [x] 6 original bodies (Striker, Lancer, Blade, Dart, Hybrid, Brick), one per hitbox preset; the body picks the physics hitbox
+- [x] 6 bodies, one per hitbox preset; the body picks the physics hitbox
+- [x] Modelled cars: Pivot, Slab, Blade, Arrow, Brick (source STLs in `assets/source/cars`, simplified GLBs in `web/assets/cars`); wheels sit in each model's arches
+- [ ] A modelled Hybrid (still the procedural placeholder); materials for glass and lights
 - [x] Paint shades (team colour kept), accent colour, wheels, boost flame colours, decals (stripe / twin / none)
 - [x] Live 3D turntable preview; loadout saved in the browser
-- [ ] Better canopy/body art pass, more decals, custom paint picker
+- [ ] Decals for modelled bodies, custom paint picker
 - [ ] Load garage items from mods (Phase 5 `.olmod` cars)
 
 ### Phase 4: Built-in bots ✅ (2026-12-28)

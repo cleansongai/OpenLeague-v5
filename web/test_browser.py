@@ -11,7 +11,7 @@ THREE = HERE / "node_modules/three/build/three.module.min.js"
 SHOTS.mkdir(exist_ok=True)
 
 class Quiet(http.server.SimpleHTTPRequestHandler):
-    extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, ".wasm": "application/wasm", ".js": "text/javascript"}
+    extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, ".wasm": "application/wasm", ".js": "text/javascript", ".glb": "model/gltf-binary"}
     def log_message(self, *a): pass
 
 srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(DIST)))
@@ -87,6 +87,8 @@ with sync_playwright() as p:
     page.click("button[data-pick=shade][data-i='2']"); page.click("button[data-pick=flame][data-i='1']"); page.click("button[data-pick=decal][data-i='1']")
     page.wait_for_timeout(900)
     check("Brick" in page.inner_text(".bodyname"), "garage body picker works")
+    loaded = page.evaluate("""() => new Promise(r => setTimeout(() => r(performance.getEntriesByType('resource').filter(e => e.name.endsWith('.glb')).length), 1500))""")
+    check(loaded >= 2, f"modelled car assets load ({loaded} .glb files)")
     page.screenshot(path=str(SHOTS / "8-garage.png"))
     page.click("button[data-tab=camera]"); page.fill("#cam-fov", "90"); page.dispatch_event("#cam-fov", "input")
     check(page.input_value("#cam-fov") == "90", "camera slider")
