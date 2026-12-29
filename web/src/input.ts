@@ -1,4 +1,5 @@
-// Keyboard, mouse and gamepad -> sim input. Bindings are plain data so a rebinding menu can edit them later.
+// Keyboard, mouse and gamepad -> sim input. Bindings are KeyboardEvent codes, or Mouse0 (left), Mouse1 (middle),
+// Mouse2 (right) and so on, so keys and buttons are interchangeable.
 import type { Input } from '../sim/openleague-sim.ts';
 
 export interface Actions {
@@ -10,8 +11,8 @@ export interface Actions {
 
 export const DEFAULT_KEYS: Record<string, string[]> = {
   forward: ['KeyW', 'ArrowUp'], back: ['KeyS', 'ArrowDown'], left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'],
-  rollLeft: ['KeyQ'], rollRight: ['KeyE'], jump: ['Space'], boost: ['ShiftLeft', 'ShiftRight'], slide: ['ControlLeft', 'ControlRight', 'AltLeft'],
-  ballCam: ['KeyC'], reset: ['KeyR'], kickoff: ['KeyT'], pause: ['KeyP'], help: ['KeyH', 'Slash'],
+  rollLeft: ['KeyQ'], rollRight: ['KeyE'], jump: ['Mouse2'], boost: ['Mouse0'], slide: ['ShiftLeft', 'ShiftRight'],
+  ballCam: ['Space', 'KeyC'], reset: ['KeyR'], kickoff: ['KeyT'], pause: ['KeyP'], help: ['KeyH', 'Slash'],
   scrubBack: ['BracketLeft', 'Comma'], scrubFwd: ['BracketRight', 'Period'], bot: ['KeyN'], unlimited: ['KeyU'], pop: ['KeyF'], prediction: ['KeyV'],
 };
 export let KEYS = { ...DEFAULT_KEYS };
@@ -28,7 +29,7 @@ const DEADZONE = 0.12;
 
 export class Controls {
   private down = new Set<string>();
-  private mouse = new Set<number>();
+  private tapped = new Set<string>(); // pressed since the last read, so a click shorter than a frame still counts
   private prevEdges: Record<string, boolean> = {};
   private capture: ((code: string) => void) | null = null;
   gamepadName = '';
@@ -41,18 +42,24 @@ export class Controls {
   constructor(target: HTMLElement) {
     addEventListener('keydown', (e) => {
       if (this.capture) { e.preventDefault(); e.stopImmediatePropagation(); const cb = this.capture; this.capture = null; cb(e.code); return; }
-      if (e.repeat) return;
-      this.down.add(e.code);
+      if (e.repeat || this.suspended) return; // keys pressed in the menu or map editor aren't driving input
+      this.down.add(e.code); this.tapped.add(e.code);
       if (Object.values(KEYS).some((k) => k.includes(e.code))) e.preventDefault();
     });
     addEventListener('keyup', (e) => this.down.delete(e.code));
-    addEventListener('blur', () => { this.down.clear(); this.mouse.clear(); });
-    target.addEventListener('mousedown', (e) => { this.mouse.add(e.button); });
-    addEventListener('mouseup', (e) => this.mouse.delete(e.button));
-    target.addEventListener('contextmenu', (e) => e.preventDefault());
+    addEventListener('blur', () => { this.down.clear(); this.tapped.clear(); });
+    // Rebinding to a mouse button
+    addEventListener('mousedown', (e) => {
+      if (!this.capture) return;
+      e.preventDefault(); e.stopImmediatePropagation(); const cb = this.capture; this.capture = null; cb(`Mouse${e.button}`);
+    }, true);
+    target.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); if (this.suspended) return; this.down.add(`Mouse${e.button}`); this.tapped.add(`Mouse${e.button}`); });
+    addEventListener('mouseup', (e) => this.down.delete(`Mouse${e.button}`));
+    // The right button is a game button: no browser menu, except in text fields
+    addEventListener('contextmenu', (e) => { if (!(e.target as HTMLElement).closest?.('input,textarea')) e.preventDefault(); });
   }
 
-  private key(list: string[]) { return list.some((k) => this.down.has(k)); }
+  private key(list: string[]) { return list.some((k) => this.down.has(k) || this.tapped.has(k)); }
 
   /** Rising edge: true once per press. */
   private edge(name: string, held: boolean) {
@@ -62,18 +69,19 @@ export class Controls {
   }
 
   read(): Actions {
-    if (this.suspended) { this.down.clear(); this.mouse.clear(); }
+    if (this.suspended) { this.down.clear(); this.tapped.clear(); }
     const k = KEYS;
     let throttle = (this.key(k.forward) ? 1 : 0) - (this.key(k.back) ? 1 : 0);
     let steer = (this.key(k.right) ? 1 : 0) - (this.key(k.left) ? 1 : 0);
     let pitch = -throttle; // keyboard: forward = nose down, like the default controller layout
     let roll = (this.key(k.rollRight) ? 1 : 0) - (this.key(k.rollLeft) ? 1 : 0);
-    let jump = this.key(k.jump) || this.mouse.has(2);
-    let boost = this.key(k.boost) || this.mouse.has(0);
+    let jump = this.key(k.jump);
+    let boost = this.key(k.boost);
     let slide = this.key(k.slide);
     const btn = { ballCam: this.key(k.ballCam), reset: this.key(k.reset), kickoff: this.key(k.kickoff), pause: this.key(k.pause),
       help: this.key(k.help), scrubBack: this.key(k.scrubBack), scrubFwd: this.key(k.scrubFwd), bot: this.key(k.bot),
       unlimited: this.key(k.unlimited), pop: this.key(k.pop), prediction: this.key(k.prediction) };
+    this.tapped.clear();
 
     const pads = typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : [];
     const gp = Array.from(pads ?? []).find((p) => p && p.connected);

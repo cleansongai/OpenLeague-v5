@@ -137,7 +137,7 @@ export function saveSettings(s: Settings) {
 export const hitboxOf = (body: BodyId) => BODIES.find((b) => b.id === body)?.hitbox ?? 0;
 
 const KEY_NAMES: Record<string, string> = {
-  Space: 'Space', ShiftLeft: 'Shift', ShiftRight: 'Right Shift', ControlLeft: 'Ctrl', ControlRight: 'Right Ctrl',
+  Mouse0: 'Left mouse', Mouse1: 'Middle mouse', Mouse2: 'Right mouse', Mouse3: 'Mouse 4', Mouse4: 'Mouse 5', Space: 'Space', ShiftLeft: 'Shift', ShiftRight: 'Right Shift', ControlLeft: 'Ctrl', ControlRight: 'Right Ctrl',
   AltLeft: 'Alt', AltRight: 'Right Alt', BracketLeft: '[', BracketRight: ']', Comma: ',', Period: '.', Slash: '/',
   ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Enter: 'Enter', Tab: 'Tab', Backquote: '`',
   Semicolon: ';', Quote: "'", Minus: '-', Equal: '=', Backslash: '\\',

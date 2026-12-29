@@ -125,7 +125,7 @@ export class Menu {
         const code = s.keys[id] ?? DEFAULT_KEYS[id]?.[0] ?? '';
         return `<div><span>${esc(label)}</span><button data-bind="${id}">${esc(keyLabel(code))}</button></div>`;
       }).join('')}</div>
-      <p class="hint">Click a key, then press the new one (Esc cancels). Controllers use the standard layout. <button data-keyreset>Reset keys</button></p>`;
+      <p class="hint">Click a key, then press the new key or mouse button (Esc cancels). Controllers use the standard layout. <button data-keyreset>Reset keys</button></p>`;
     }
     // creative
     const subs = [['arena', 'Maps'], ['physics', 'Physics'], ['car', 'Car builder'], ['script', 'Mode script'], ['mod', 'Mod file']];
