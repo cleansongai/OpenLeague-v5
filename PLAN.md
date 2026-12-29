@@ -117,7 +117,8 @@ Goal: beat the UDK + Kismet + map-loader workflow for custom map makers.
 - [x] Car materials: glass, lights, trim, shader decals, clean rims
 - [x] Extra balls with per-ball physics and models, ball spawners, clear buttons, shape tooltips (`sim/tests/balls.c`, `web/test_balls_browser.py`)
 - [x] Drag-to-place from the palette and sliding along surfaces, with snapping to neighbours (`web/src/snap.ts`)
-- [ ] Online play with friends (the biggest gap)
+- [x] Four game modes with nine templates: Default, Time Trials, Hide and Seek (bots that hide, search and chase on any map: `web/src/nav.ts`, `web/src/rounds.ts`), MiniGame (coins, survive, goal rush). `web/sim/rounds_test.ts`, `web/test_modes_browser.py`
+- [ ] Online play with friends (the biggest gap; Hide and Seek needs it most)
 - [ ] Moving or removing the stadium's own boost pads; multi-select, prefabs, spline roads; curved path movers
 - [ ] Per-map leaderboards and thumbnails in the mod directory
 

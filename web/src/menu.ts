@@ -8,11 +8,16 @@ import { DEFAULT_KEYS, type Controls } from './input.ts';
 import { BODIES, SHADES, ACCENTS, RIMS, FLAMES, DECALS, ACTIONS, hitboxOf, keyLabel, DEFAULT_CREATIVE,
   type Settings, type CarStyle } from './settings.ts';
 import { DIFFICULTIES } from './bots.ts';
-import { BUILT_IN_MAPS } from './maps.ts';
+import { BUILT_IN_MAPS, type BuiltInMap } from './maps.ts';
+import { MINI_GAMES } from './rounds.ts';
+import { clampMap, GAME_MODES, type GameModeId } from './pieces.ts';
+import { backupMap, lastMap } from './settings.ts';
 import { addAsset, assetBytes } from './assets.ts';
 import { PHYSICS_PRESETS, PHYSICS_LIMITS, exportMod, importMod, modToText, modFromText, sanitizeCar } from './mod.ts';
 import { EXAMPLE_SCRIPTS } from './script.ts';
 
+/** Choices offered in the menu; the editor takes any number. */
+const RULE_VALUES = { hideTime: [10, 15, 20, 30], roundTime: [30, 60, 90, 120, 180, 300] };
 export type Change = 'car' | 'camera' | 'keys' | 'game' | 'match' | 'physics' | 'arena' | 'creative-car' | 'script' | 'mod';
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -27,6 +32,7 @@ export class Menu {
   open = false;
   private tab = 'play';
   private sub = 'arena';
+  private view: GameModeId | null = null; // the mode card that's open
   private preview: Preview | null = null;
   onEdit: () => void = () => {};
   private modStatus = '';
@@ -46,7 +52,7 @@ export class Menu {
     this.open = force ?? !this.open;
     this.root.hidden = !this.open;
     this.controls.suspended = this.open;
-    if (this.open) this.render(); else { this.preview?.dispose(); this.preview = null; }
+    if (this.open) { this.view = null; this.render(); } else { this.preview?.dispose(); this.preview = null; }
   }
 
   private render() {
@@ -84,8 +90,13 @@ export class Menu {
       const tg = (k: 'ballCam' | 'unlimitedBoost' | 'bot' | 'prediction', label: string) =>
         `<label class="toggle"><input type="checkbox" id="g-${k}" data-game="${k}" ${s[k] ? 'checked' : ''}><span>${label}</span></label>`;
       const diff = DIFFICULTIES.findIndex((d) => d.id === s.difficulty);
-      return `<div class="cols">
-        <div><h3>Mode</h3>${this.chips('mode', ['Freeplay', 'Match vs bots'], s.mode === 'match' ? 1 : 0)}
+      const cr = s.creative, now = s.mode === 'match' ? 'default' : cr.map.mode, view = this.view ?? now, g = GAME_MODES.find((q) => q.id === view)!, own = now === view;
+      const cards = `<div class="modes">${GAME_MODES.map((q) => `<button data-view="${q.id}" style="--m:${q.color}" class="${q.id === view ? 'on' : ''}" aria-pressed="${q.id === view}"><b>${q.name}</b><span>${q.blurb}</span>${q.id === now ? '<i>playing</i>' : ''}</button>`).join('')}</div>`;
+      const list = `<h3>${view === 'default' ? 'Arenas' : 'Templates'} <small>click to play</small></h3>${this.templates(view)}${this.undoLoad()}
+        ${own ? `<p class="hint">Now playing: ${esc(cr.name)}</p>` : `<div class="chips"><button data-usemode="${view}">Use this mode on my current map (${esc(cr.name)})</button></div><p class="hint">${g.needs}</p>`}`;
+      if (view !== 'default') return `${cards}<div class="cols"><div>${list}</div><div>${own ? this.ruleSettings(view, diff) : `<h3>Settings</h3><p class="hint">Pick a template first, or use this mode on your own map.</p>`}</div></div>`;
+      return `${cards}${list}<div class="cols">
+        <div><h3>Play</h3>${this.chips('mode', ['Freeplay', 'Match vs bots'], !own ? -1 : s.mode === 'match' ? 1 : 0)}
           <h3>Team size <small>you plus bot teammates</small></h3>${this.chips('teamSize', ['1v1', '2v2', '3v3'], s.teamSize - 1)}
           <h3>Bot difficulty</h3>${this.chips('difficulty', DIFFICULTIES.map((d) => d.name), diff)}
           <p class="hint">${esc(DIFFICULTIES[diff].blurb)}</p>
@@ -133,6 +144,23 @@ export class Menu {
       <div class="sub">${this.creativeBody()}</div>`;
   }
 
+  private templates(mode: GameModeId) {
+    return `<div class="maplist">${BUILT_IN_MAPS.map((m, i) => (m.mode === mode ? `<button data-loadmap="${i}" data-map-id="${m.id}"><b>${esc(m.name)}</b><span>${esc(m.blurb)}</span></button>` : '')).join('')}</div>`;
+  }
+  private undoLoad() { const m = lastMap(); return m && m.name !== this.s.creative.name ? `<div class="chips"><button data-lastmap>Bring back "${esc(m.name)}"</button></div>` : ''; }
+  /** Options of the round-based modes. Saved in the map. */
+  private ruleSettings(mode: GameModeId, diff: number) {
+    const r = this.s.creative.map.rules, time = (vals: number[]) => `<h3>Round time</h3>${this.chips('r-roundTime', vals.map((v) => (v < 60 ? `${v} s` : `${+(v / 60).toFixed(1)} min`)), vals.indexOf(r.roundTime))}`;
+    if (mode === 'trials') return `<h3>How it works</h3><p class="hint">The clock starts when you move. Go through the checkpoints in order, then the finish. Your best run is saved in this browser and drives alongside you as a ghost. Reset takes you back to the last checkpoint.</p>`;
+    if (mode === 'hide') return `<h3>You are</h3>${this.chips('r-role', ['Seeking', 'Hiding'], r.role === 'hide' ? 1 : 0)}
+      <h3>Hiders <small>${r.role === 'hide' ? 'including you' : 'all bots'}</small></h3>${this.chips('r-hiders', ['1', '2', '3', '4', '5', '6', '7'], r.hiders - 1)}
+      <h3>Time to hide</h3>${this.chips('r-hideTime', RULE_VALUES.hideTime.map((v) => `${v} s`), RULE_VALUES.hideTime.indexOf(r.hideTime))}${time(RULE_VALUES.roundTime)}
+      <h3>Bot difficulty</h3>${this.chips('difficulty', DIFFICULTIES.map((d) => d.name), diff)}
+      <p class="hint">Touch a car to find it. Bots run when you get close. Everyone else is a bot for now: playing with friends needs online play, which isn't built yet.</p>`;
+    return `<h3>Game</h3>${this.chips('r-game', MINI_GAMES.map((m) => m.name), MINI_GAMES.findIndex((m) => m.id === r.game))}<p class="hint">${MINI_GAMES.find((m) => m.id === r.game)!.blurb}</p>${r.game === 'survive' ? '' : time(RULE_VALUES.roundTime)}
+      <p class="hint">Your best result on each map is saved in this browser.</p>`;
+  }
+
   private creativeBody() {
     const cr = this.s.creative;
     if (this.sub === 'physics') {
@@ -170,7 +198,7 @@ export class Menu {
           <p class="hint">Build inside the game: fly around, drop in shapes or whole Blender files, and press Tab to drive on it straight away.</p>
           <div class="chips"><button data-editmap class="on">Open the editor (Tab)</button>${n || z ? '<button data-clearpieces>Start over</button>' : ''}</div>
           <p class="hint">Now loaded: ${esc(cr.name)}, ${cr.map.base === 'open' ? 'open world' : 'stadium'}, ${n} piece${n === 1 ? '' : 's'}, ${z} zone${z === 1 ? '' : 's'}.</p></div>
-        <div><h3>Ready-made maps</h3><div class="maplist">${BUILT_IN_MAPS.map((m, i) => `<button data-loadmap="${i}"><b>${esc(m.name)}</b><span>${esc(m.blurb)}</span></button>`).join('')}</div>
+        <div><h3>Templates</h3>${GAME_MODES.map((g) => `<h4 style="--m:${g.color}">${g.name}</h4>${this.templates(g.id)}`).join('')}${this.undoLoad()}
           <p class="hint">These use the same pieces you get. Load one and open the editor to see how it's built.</p></div></div>`;
     }
     if (this.sub === 'script') {
@@ -195,6 +223,17 @@ export class Menu {
       <p class="hint">Mods can't contain programs, and anything matching your own extracted game files is refused.</p>`;
   }
 
+  /** Remember the current map, unless it's an untouched template (or nothing). */
+  private backup() {
+    const c = this.s.creative, same = JSON.stringify([c.pieces, c.zones]);
+    if (!c.pieces.length && !c.zones.length) return;
+    if (!BUILT_IN_MAPS.some((m) => JSON.stringify([m.pieces, m.zones]) === same)) backupMap(c);
+  }
+  private load(from: BuiltInMap) {
+    this.backup(); const m = structuredClone(from); this.view = null;
+    Object.assign(this.s.creative, { name: m.name, map: m.map, pieces: m.pieces, zones: m.zones, assets: [], script: m.script, scriptOn: !!m.script });
+  }
+
   // ---------------- events ----------------
   private click(e: Event) {
     const t = (e.target as HTMLElement).closest('button') as HTMLButtonElement | null;
@@ -207,7 +246,12 @@ export class Menu {
       const i = Number(d.i);
       const car = s.car as unknown as Record<string, unknown>;
       switch (d.pick) {
-        case 'mode': s.mode = i ? 'match' : 'freeplay'; this.onChange('match'); break;
+        case 'r-role': cr.map.rules.role = i ? 'hide' : 'seek'; this.onChange('match'); break;
+        case 'r-hiders': cr.map.rules.hiders = i + 1; this.onChange('match'); break;
+        case 'r-hideTime': cr.map.rules.hideTime = RULE_VALUES.hideTime[i]; this.onChange('match'); break;
+        case 'r-roundTime': cr.map.rules.roundTime = RULE_VALUES.roundTime[i]; this.onChange('match'); break;
+        case 'r-game': cr.map.rules.game = MINI_GAMES[i].id; this.onChange('match'); break;
+        case 'mode': { const other = cr.map.mode !== 'default'; if (other) this.load(BUILT_IN_MAPS[0]); s.mode = i ? 'match' : 'freeplay'; this.onChange(other ? 'mod' : 'match'); break; }
         case 'teamSize': s.teamSize = (i + 1) as 1 | 2 | 3; this.onChange('match'); break;
         case 'difficulty': s.difficulty = DIFFICULTIES[i].id; this.onChange('match'); break;
         case 'minutes': s.matchMinutes = [2, 5, 10][i]; this.onChange('match'); break;
@@ -225,12 +269,14 @@ export class Menu {
     if ('physreset' in d) { cr.physics = {}; this.onChange('physics'); this.render(); return; }
     if ('clearmodel' in d) { cr.car = { ...cr.car, model: null, modelName: '' }; this.onChange('creative-car'); this.render(); return; }
     if ('editmap' in d) { this.onEdit(); return; }
-    if ('clearpieces' in d) { Object.assign(cr, { pieces: [], zones: [], assets: [], map: { ...DEFAULT_CREATIVE.map } }); this.onChange('mod'); this.render(); return; }
+    if ('clearpieces' in d) { this.backup(); Object.assign(cr, { pieces: [], zones: [], assets: [], map: clampMap({}), name: DEFAULT_CREATIVE.name }); this.onChange('mod'); this.render(); return; }
     if (d.loadmap) {
-      const m = structuredClone(BUILT_IN_MAPS[Number(d.loadmap)]);
-      Object.assign(cr, { name: m.name, map: m.map, pieces: m.pieces, zones: m.zones, assets: [], script: m.script, scriptOn: !!m.script }); s.mode = 'freeplay';
+      this.load(BUILT_IN_MAPS[Number(d.loadmap)]); s.mode = 'freeplay';
       this.onChange('mod'); this.toggle(false); return;
     }
+    if (d.view) { this.view = d.view as GameModeId; this.render(); return; }
+    if (d.usemode) { cr.map.mode = d.usemode as GameModeId; s.mode = 'freeplay'; this.onChange('mod'); this.render(); return; }
+    if ('lastmap' in d) { const m = lastMap(); if (m) { this.backup(); Object.assign(cr, m); s.mode = 'freeplay'; this.onChange('mod'); this.toggle(false); } return; }
     if (d.example) { cr.script = EXAMPLE_SCRIPTS[Number(d.example)].code; cr.name = EXAMPLE_SCRIPTS[Number(d.example)].name; this.onChange('script'); this.render(); return; }
     if ('export' in d || 'copymod' in d) { this.doExport('copymod' in d); return; }
     if ('pastemod' in d) {

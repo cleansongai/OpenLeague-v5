@@ -30,7 +30,7 @@ function build(m: BuiltInMap): Arena {
   const a = sim.createArena({ mode: m.map.base === 'open' ? Mode.Void : Mode.Soccar });
   a.edit(() => {
     const still = m.pieces.filter((p) => !p.ghost && !isMoving(p)).map((p) => pieceTriangles(p)), all = new Float32Array(still.reduce((n, t) => n + t.length, 0));
-    let o = 0; for (const t of still) { all.set(t, o); o += t.length; } a.addStaticMesh(all);
+    let o = 0; for (const t of still) { all.set(t, o); o += t.length; } if (all.length) a.addStaticMesh(all);
     for (const p of m.pieces.filter((q) => !q.ghost && isMoving(q))) a.addMover(orientedTriangles(p), motionOf(p));
   });
   return a;

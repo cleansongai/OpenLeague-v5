@@ -5,9 +5,10 @@ A `.olmod` file is a zip archive. Version 1 (what creative mode exports today):
 ```
 manifest.json
 physics/main.json          partial physics config (only changed fields), clamped on import
-arenas/main/map.json       { base: "arena" | "open", sky, killZ, ball }
+arenas/main/map.json       { base: "arena" | "open", sky, killZ, ball, mode: "default" | "trials" | "hide" | "mini",
+                             rules: { role: "seek" | "hide", hiders, hideTime, roundTime, game: "coins" | "survive" | "goals" } }
 arenas/main/pieces.json    solid pieces: [{kind, x, y, z, rot, pitch, roll, w, l, h, color?, ghost?, asset?, move?}]
-arenas/main/zones.json     gameplay volumes: start checkpoint finish boost launch teleport kill goal trigger ball ballspawn
+arenas/main/zones.json     gameplay volumes: start checkpoint finish boost launch teleport kill goal trigger ball ballspawn hide coin
 arenas/main/assets.json    imported 3D files the map uses: [{id, name, ext}]
 arenas/main/assets/*       the files themselves (.glb .fbx .obj .stl); id = first 20 hex digits of the sha256
 cars/main/car.json         custom car: base preset, hitbox size, ride height, wheel radii

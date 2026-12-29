@@ -57,12 +57,16 @@ function zoneObject(z: Zone, editing: boolean): THREE.Group {
     const pad = new THREE.Mesh(new THREE.BoxGeometry(z.l, 6, z.w), new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.4, transparent: true, opacity: editing || !z.target ? 1 : 0.35 })); pad.position.y = 4; g.add(pad);
     if (editing) { const b = ballObject(z.ball!); b.position.y = z.h + z.ball!.radius; g.add(b); if (z.power) arrow(g, z, c); }
   }
+  if (z.kind === 'coin') {
+    const r = Math.min(z.w, z.h) * 0.42, gold = new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xb45309, emissiveIntensity: 0.45, metalness: 0.6, roughness: 0.3 });
+    const disc = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 14, 28), gold), rim = new THREE.Mesh(new THREE.TorusGeometry(r, 7, 8, 28), gold); disc.rotation.z = Math.PI / 2; rim.rotation.y = Math.PI / 2; disc.position.y = rim.position.y = z.h * 0.55; g.add(disc, rim);
+  }
   if (editing) {
     const m = new THREE.Mesh(box, glass(0.16)); m.position.y = z.h / 2; g.add(m, edges);
-    if (!['boost', 'kill', 'trigger', 'goal', 'ballspawn'].includes(z.kind)) arrow(g, z, c);
+    if (!['boost', 'kill', 'trigger', 'goal', 'ballspawn', 'coin', 'hide'].includes(z.kind)) arrow(g, z, c);
     return g;
   }
-  if (z.kind === 'start' || z.kind === 'trigger' || z.kind === 'ballspawn') return g;
+  if (['start', 'trigger', 'ballspawn', 'hide', 'coin'].includes(z.kind)) return g;
   if (z.kind === 'kill') { const m = new THREE.Mesh(box, glass(0.12)); m.position.y = z.h / 2; g.add(m); return g; }
   if (z.kind === 'boost') {
     const r = Math.min(z.w, z.l) * 0.28, orb = new THREE.Mesh(new THREE.SphereGeometry(r, 20, 14), new THREE.MeshStandardMaterial({ color: 0xffd27a, emissive: 0xff8a00, emissiveIntensity: 1.1, transparent: true, opacity: 0.9 }));
@@ -140,7 +144,7 @@ export class MapView {
   /** The object being dragged in the editor: leave its pose alone. */
   held: THREE.Object3D | null = null;
   /** Pose movers for a (fractional) tick (null = at rest) and light up the next checkpoint. */
-  update(tick: number | null, focus: THREE.Vector3, eye: THREE.Vector3, course: { next: Zone | null; recharge: number[] } | null) {
+  update(tick: number | null, focus: THREE.Vector3, eye: THREE.Vector3, course: { next: Zone | null; recharge: number[]; taken?: Set<number> } | null) {
     this.sky.position.copy(eye);
     for (const { node, p, m, q } of this.movers) {
       if (node === this.held) continue;
@@ -154,6 +158,7 @@ export class MapView {
     if (course) for (const n of this.nodes) if (n.type === 'zone') {
       const z = this.zones[n.index]; if (!z) continue;
       if (z.kind === 'boost') { const o = n.obj.getObjectByName('orb'); if (o) o.visible = !course.recharge[n.index]; }
+      if (z.kind === 'coin') { n.obj.visible = !!course.taken && !course.taken.has(n.index); n.obj.rotation.y = (tick ?? 0) * 0.02; }
       if (z.kind === 'checkpoint' || z.kind === 'finish') {
         const on = z === course.next, sheet = n.obj.getObjectByName('sheet') as THREE.Mesh | undefined;
         if (sheet) (sheet.material as THREE.MeshBasicMaterial).opacity = on ? 0.32 : 0.04;

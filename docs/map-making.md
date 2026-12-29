@@ -28,6 +28,22 @@ Object names say what a thing is for:
 | `anything_nocol`, `anything_ghost` | Visible, no collision |
 | `OL_start`, `OL_checkpoint_1`, `OL_finish`, `OL_boost`, `OL_launch`, `OL_teleport`, `OL_kill`, `OL_goal`, `OL_ball`, `OL_ballspawn`, `OL_trigger_door` | Gameplay zone. A box mesh sets its size; its +X axis is the facing direction. |
 
+## Game modes
+A map carries its mode, so whoever you share it with plays it the way you meant. Pick it at the top of the editor's Map panel (it tells you what's still missing), or start from a template there or in Esc, Play.
+
+| Mode | What it needs | Templates |
+|---|---|---|
+| Default | nothing | Stadium, Freestyle Park |
+| Time Trials | Start and Finish, checkpoints in between | First Lap, Skyline Run |
+| Hide and Seek | ground to drive on; Hiding spots are optional | Container Yard (you seek), Night City (you hide) |
+| MiniGame: collect the coins | Coins | Coin Rush |
+| MiniGame: survive | Ball spawners. They aim at the player and speed up | Dodgeball Drop |
+| MiniGame: goal rush | balls and Goals | Goal Rush |
+
+Hide and Seek is played against bots until online play exists. Bots work out where a car can drive from the map's collision, so they handle imported models too, with limits: they don't jump gaps, use launchers or teleports, or ride moving pieces. Use several Starts so cars don't spawn in a row. A hider who sits somewhere no car can drive to gets a warning, then loses the round.
+
+Loading a template from the menu keeps the map you were building; "Bring back" returns to it.
+
 ## Moving pieces
 "Make it move" sends a piece back and forth and/or spins it. Cars ride on moving pieces and get hit by them, and it
 all stays deterministic. At most 64 per map, 50,000 triangles each.

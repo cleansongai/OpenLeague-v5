@@ -25,6 +25,7 @@ node --no-warnings sim/tests/run_wasi.mjs build/wasm/balls_wasm.wasm | tee /tmp/
 node --experimental-strip-types --no-warnings web/sim/bots_test.ts build/wasm/openleague_sim.wasm
 (cd web && [ -d node_modules ] || npm install --silent) && node --experimental-strip-types --no-warnings web/sim/script_test.ts
 node --experimental-strip-types --no-warnings web/sim/maps_test.ts build/wasm/openleague_sim.wasm
+node --experimental-strip-types --no-warnings web/sim/rounds_test.ts build/wasm/openleague_sim.wasm
 
 N=$(grep FINAL_HASH /tmp/ol_native.txt); W=$(grep FINAL_HASH /tmp/ol_wasm.txt)
 if [ "$N" != "$W" ]; then echo "FAIL: native ($N) and WASM ($W) diverge"; exit 1; fi

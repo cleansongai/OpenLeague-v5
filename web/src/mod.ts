@@ -91,7 +91,7 @@ export async function exportMod(c: Creative, author = 'player', assets: AssetAcc
   const files: Record<string, Uint8Array> = {};
   const provides: string[] = [];
   if (Object.keys(c.physics).length) { files['physics/main.json'] = strToU8(JSON.stringify(c.physics, null, 2)); provides.push('physics'); }
-  if (c.pieces.length || c.zones.length || c.map.base === 'open' || !c.map.ball || c.map.ballAsset) {
+  if (c.pieces.length || c.zones.length || c.map.base === 'open' || !c.map.ball || c.map.ballAsset || c.map.mode !== 'default') {
     files['arenas/main/map.json'] = strToU8(JSON.stringify(c.map, null, 2));
     files['arenas/main/pieces.json'] = strToU8(JSON.stringify(c.pieces, null, 2));
     files['arenas/main/zones.json'] = strToU8(JSON.stringify(c.zones, null, 2));
@@ -150,7 +150,7 @@ export async function importMod(bytes: Uint8Array, assets: AssetAccess = NO_ASSE
   return {
     name: String(m.name ?? 'Imported mod').slice(0, 60),
     physics: sanitizePhysics(json('physics/main.json') ?? {}),
-    map: clampMap(json('arenas/main/map.json') ?? undefined),
+    map: clampMap(json('arenas/main/map.json') ?? undefined, sanitizeZones(json('arenas/main/zones.json'))),
     pieces: sanitizePieces(json('arenas/main/pieces.json')),
     zones: sanitizeZones(json('arenas/main/zones.json')),
     assets: refs,

@@ -26,7 +26,7 @@ export interface Piece {
   move?: Move;
 }
 
-export type ZoneKind = 'start' | 'checkpoint' | 'finish' | 'boost' | 'launch' | 'teleport' | 'kill' | 'goal' | 'trigger' | 'ball' | 'ballspawn';
+export type ZoneKind = 'start' | 'checkpoint' | 'finish' | 'boost' | 'launch' | 'teleport' | 'kill' | 'goal' | 'trigger' | 'ball' | 'ballspawn' | 'hide' | 'coin';
 
 /** Physics and looks of a placed ball. Collision is always a sphere, whatever model it wears. */
 export interface BallProps {
@@ -68,8 +68,25 @@ export interface Zone {
   max?: number;                        // ballspawn: balls in play at once; the oldest is reused
 }
 
-export interface MapInfo { base: 'arena' | 'open'; sky: 'night' | 'day' | 'sunset'; killZ: number; ball: boolean; ballAsset?: string; }
-export const DEFAULT_MAP: MapInfo = { base: 'arena', sky: 'night', killZ: -3000, ball: true };
+export type GameModeId = 'default' | 'trials' | 'hide' | 'mini';
+export type MiniGameId = 'coins' | 'survive' | 'goals';
+/** Settings of the round-based modes. They travel with the map. */
+export interface Rules {
+  role: 'seek' | 'hide';     // hide and seek: what the player does
+  hiders: number;            // hide and seek: how many hide (you count when you hide)
+  hideTime: number;          // hide and seek: seconds to hide
+  roundTime: number;         // seconds on the clock
+  game: MiniGameId;          // minigame: which one
+}
+export const DEFAULT_RULES: Rules = { role: 'seek', hiders: 4, hideTime: 15, roundTime: 120, game: 'coins' };
+export const GAME_MODES: { id: GameModeId; name: string; color: string; blurb: string; needs: string }[] = [
+  { id: 'default', name: 'Default', color: '#60a5fa', blurb: 'Just the arena and a ball. Freeplay, or a match against bots.', needs: 'Nothing extra needed.' },
+  { id: 'trials', name: 'Time Trials', color: '#facc15', blurb: 'Race the clock and your own ghost through the checkpoints.', needs: 'Needs a Start and a Finish. Checkpoints go in between, in number order.' },
+  { id: 'hide', name: 'Hide and Seek', color: '#a3e635', blurb: 'Hunt down hiding bots, or hide while one hunts you.', needs: 'Works on any map with ground to drive on. Hiding spots tell bots where to go; without them they find their own.' },
+  { id: 'mini', name: 'MiniGame', color: '#f472b6', blurb: 'Quick solo challenges: coins, dodging, goal rush.', needs: 'Coins needs Coin zones, Survive needs Ball spawners, Goal rush needs balls and Goals.' },
+];
+export interface MapInfo { base: 'arena' | 'open'; sky: 'night' | 'day' | 'sunset'; killZ: number; ball: boolean; ballAsset?: string; mode: GameModeId; rules: Rules; }
+export const DEFAULT_MAP: MapInfo = { base: 'arena', sky: 'night', killZ: -3000, ball: true, mode: 'default', rules: DEFAULT_RULES };
 
 export const PIECE_KINDS: { kind: PieceKind; name: string; w: number; l: number; h: number; help: string }[] = [
   { kind: 'block', name: 'Block', w: 600, l: 600, h: 300, help: 'A solid box. Use it for floors, platforms, steps and buildings.' },
@@ -94,6 +111,8 @@ export const ZONE_KINDS: { kind: ZoneKind; name: string; color: string; w: numbe
   { kind: 'goal', name: 'Goal', color: '#ffffff', w: 1800, l: 500, h: 640, help: 'The ball going in scores for the chosen team.' },
   { kind: 'ball', name: 'Ball', color: '#e2e8f0', w: 182, l: 182, h: 182, help: 'A ball with its own size, weight, bounce and look. It returns here on reset or if it falls off the map.' },
   { kind: 'ballspawn', name: 'Ball spawner', color: '#2dd4bf', w: 400, l: 400, h: 200, help: 'Drops or fires a new ball when a car drives in, when another zone is entered, or on a timer.' },
+  { kind: 'coin', name: 'Coin', color: '#fde047', w: 140, l: 140, h: 160, help: 'Collected by driving through it in the Collect the coins minigame.' },
+  { kind: 'hide', name: 'Hiding spot', color: '#a3e635', w: 220, l: 220, h: 140, help: 'Hide and Seek: bots hide here. Only visible in the editor.' },
   { kind: 'trigger', name: 'Script trigger', color: '#94a3b8', w: 600, l: 600, h: 400, help: 'Calls on_enter(name, car_id) in the mode script.' },
 ];
 export const zoneStyle = (k: ZoneKind) => ZONE_KINDS.find((z) => z.kind === k)!;
@@ -303,8 +322,15 @@ export function clampZone(z: Partial<Zone>): Zone {
   }
   return out;
 }
-export function clampMap(m: Partial<MapInfo> | undefined): MapInfo {
-  return { base: m?.base === 'open' ? 'open' : 'arena', sky: m?.sky === 'day' || m?.sky === 'sunset' ? m.sky : 'night',
+export function clampRules(r: Partial<Rules> | undefined): Rules {
+  const d = DEFAULT_RULES, int = (v: unknown, lo: number, hi: number, x: number) => Math.round(num(v, lo, hi, x));
+  return { role: r?.role === 'hide' ? 'hide' : 'seek', hiders: int(r?.hiders, 1, 7, d.hiders), hideTime: int(r?.hideTime, 3, 120, d.hideTime), roundTime: int(r?.roundTime, 10, 1800, d.roundTime),
+    game: r?.game === 'survive' || r?.game === 'goals' ? r.game : 'coins' };
+}
+/** `zones`: maps made before modes existed count as time trials when they have a finish line. */
+export function clampMap(m: Partial<MapInfo> | undefined, zones: { kind?: string }[] = []): MapInfo {
+  const mode = GAME_MODES.some((g) => g.id === m?.mode) ? m!.mode! : zones.some((z) => z.kind === 'finish') ? 'trials' : 'default';
+  return { mode, rules: clampRules(m?.rules), base: m?.base === 'open' ? 'open' : 'arena', sky: m?.sky === 'day' || m?.sky === 'sunset' ? m.sky : 'night',
     killZ: num(m?.killZ, -MAP_LIMIT, MAP_LIMIT, -3000), ball: m?.ball !== false,
     ...(m?.ballAsset ? { ballAsset: String(m.ballAsset).slice(0, 80) } : {}) };
 }

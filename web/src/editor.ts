@@ -6,7 +6,9 @@ import type { World } from './render.ts';
 import { anglesFromQuat, pieceQuat } from './mapview.ts';
 import { align, rest, squareUp, type V3 } from './snap.ts';
 import type { Creative } from './settings.ts';
-import { BALL_PRESETS, ballSlots, clampPiece, clampZone, localTriangles, MAX_BALLS, PIECE_KINDS, ZONE_KINDS, zoneStyle, type Move, type Piece, type PieceKind, type Zone, type ZoneKind } from './pieces.ts';
+import { BUILT_IN_MAPS } from './maps.ts';
+import { MINI_GAMES } from './rounds.ts';
+import { BALL_PRESETS, GAME_MODES, ballSlots, clampMap, clampPiece, clampZone, localTriangles, MAX_BALLS, PIECE_KINDS, ZONE_KINDS, zoneStyle, type Move, type Piece, type PieceKind, type Rules, type Zone, type ZoneKind } from './pieces.ts';
 import { ACCEPT, importFile } from './assets.ts';
 
 const count = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -391,6 +393,21 @@ export class Editor {
   }
   private focusSel() { const n = this.node(); if (!n) return; const b = new THREE.Box3().setFromObject(n), r = Math.max(400, b.getSize(new THREE.Vector3()).length()); this.cam.position.copy(b.getCenter(new THREE.Vector3())).addScaledVector(this.dir(), -r * 1.1); }
 
+  /** Look down on the whole map. */
+  private overview() {
+    const b = new THREE.Box3(); for (const n of this.world.map.nodes) if (n.type === 'piece' && this.c.pieces[n.index]?.y !== undefined && this.c.pieces[n.index].z > -1500) b.expandByObject(n.obj);
+    if (b.isEmpty()) b.set(new THREE.Vector3(-3000, 0, -3000), new THREE.Vector3(3000, 500, 3000));
+    const r = Math.min(7000, b.getSize(new THREE.Vector3()).length() * 0.5); this.pitch = -0.75; this.cam.position.copy(b.getCenter(new THREE.Vector3())).addScaledVector(this.dir(), -r * 1.15);
+  }
+  /** What the chosen mode still needs before it can be played, or null. */
+  private missing(): string | null {
+    const c = this.c, has = (k: ZoneKind) => c.zones.some((z) => z.kind === k), m = c.map.mode, g = c.map.rules.game;
+    if (m === 'trials') return !has('start') && !has('finish') ? 'Still needs a Start and a Finish.' : !has('finish') ? 'Still needs a Finish.' : !has('start') ? 'Still needs a Start.' : null;
+    if (m === 'mini') return g === 'coins' ? (has('coin') ? null : 'Still needs some Coins.') : g === 'survive' ? (has('ballspawn') ? null : 'Still needs a Ball spawner or two.') : !has('goal') && c.map.base === 'open' ? 'Still needs a Goal.' : !has('ball') && !c.map.ball ? 'Still needs a ball.' : null;
+    if (m === 'hide' && c.map.base === 'open' && !c.pieces.length) return 'Still needs ground to drive on.';
+    return null;
+  }
+
   /** Clear out the map. Every one of these can be undone. */
   private wipe(what: 'balls' | 'objects' | 'all') {
     const c = this.c, n = { p: c.pieces.length, z: c.zones.length }, had = c.map.ball;
@@ -476,6 +493,8 @@ export class Editor {
   private changed(e: Event) {
     const t = e.target as HTMLInputElement, d = t.dataset;
     if (t.type === 'file') { const f = t.files?.[0]; if (f) { if (d.ballmodel) this.importBall(f, d.ballmodel === 'main'); else this.importModel(f); } t.value = ''; return; }
+    if (d.rule) { this.edit(() => { const m = this.c.map as unknown as { rules: Record<string, unknown> }; m.rules[d.rule!] = t.type === 'number' ? Number(t.value) : t.value; this.c.map.rules = clampMap(this.c.map).rules; }); return; }
+    if ('template' in d) { const m = BUILT_IN_MAPS[Number(t.value)]; if (t.value && m) { this.edit(() => { const k = structuredClone(m); Object.assign(this.c, { map: k.map, pieces: k.pieces, zones: k.zones, name: k.name }); this.c.scriptOn = false; this.sel = null; }); this.overview(); this.host.toast(`${m.name} loaded. Ctrl+Z brings your map back.`, 3500); } return; }
     if (d.map) { this.edit(() => { const m = this.c.map as unknown as Record<string, unknown>; m[d.map!] = t.type === 'checkbox' ? t.checked : t.type === 'number' ? Number(t.value) : t.value; }); return; }
     if (!d.f || !this.sel) return;
     this.edit(() => {
@@ -502,7 +521,13 @@ export class Editor {
   private draw() {
     const c = this.c, it = this.item(), on = (b: boolean) => (b ? ' class="on"' : '');
     const n = (f: string, label: string, v: number, step = 10) => `<label><span>${label}</span><input type="number" data-f="${f}" step="${step}" value="${+v.toFixed(2)}"></label>`;
-    let ins = `<h3>Map</h3><div class="grid2">
+    const r = c.map.rules, gm = GAME_MODES.find((g) => g.id === c.map.mode)!, rn = (f: keyof Rules, label: string, step: number) => `<label><span>${label}</span><input type="number" data-rule="${f}" step="${step}" value="${r[f]}"></label>`;
+    const missing = this.missing();
+    let ins = `<h3>Game mode</h3><label><span>Mode</span><select data-map="mode">${GAME_MODES.map((g) => `<option value="${g.id}"${g.id === gm.id ? ' selected' : ''}>${g.name}</option>`).join('')}</select></label>
+      <label><span>Start from a template</span><select data-template><option value="">choose</option>${BUILT_IN_MAPS.map((m, i) => (m.mode === gm.id ? `<option value="${i}">${esc(m.name)}</option>` : '')).join('')}</select></label><div class="grid2">
+      ${gm.id === 'hide' ? `<label><span>Player</span><select data-rule="role"><option value="seek"${r.role === 'seek' ? ' selected' : ''}>Seeks</option><option value="hide"${r.role === 'hide' ? ' selected' : ''}>Hides</option></select></label>${rn('hiders', 'Hiders (1-7)', 1)}${rn('hideTime', 'Time to hide (s)', 5)}${rn('roundTime', 'Round time (s)', 10)}` : ''}
+      ${gm.id === 'mini' ? `<label><span>Game</span><select data-rule="game">${MINI_GAMES.map((m) => `<option value="${m.id}"${m.id === r.game ? ' selected' : ''}>${m.name}</option>`).join('')}</select></label>${r.game === 'survive' ? '' : rn('roundTime', 'Round time (s)', 10)}` : ''}</div>
+      <p${missing ? ' class="warn"' : ''}>${missing ?? gm.needs}</p><h3>Map</h3><div class="grid2">
       <label><span>World</span><select data-map="base"><option value="arena"${c.map.base === 'arena' ? ' selected' : ''}>Stadium</option><option value="open"${c.map.base === 'open' ? ' selected' : ''}>Open world</option></select></label>
       <label><span>Sky</span><select data-map="sky">${['night', 'day', 'sunset'].map((s) => `<option${s === c.map.sky ? ' selected' : ''}>${s}</option>`).join('')}</select></label>
       <label><span>Reset below</span><input type="number" data-map="killZ" step="100" value="${c.map.killZ}"></label>

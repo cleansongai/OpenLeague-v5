@@ -33,7 +33,7 @@ with sync_playwright() as p:
     # built-in map
     page.keyboard.press("Escape"); page.wait_for_timeout(200); page.click("button[data-tab=creative]"); page.wait_for_timeout(200)
     page.screenshot(path=str(SHOTS / "m1-maps-menu.png"))
-    page.click("button[data-loadmap='0']"); page.wait_for_timeout(2500)
+    page.click("button[data-map-id=skyline]"); page.wait_for_timeout(2500)
     page.screenshot(path=str(SHOTS / "m2-skyline.png"))
     check("Skyline" in page.inner_text("#mode") and "0/4" in page.inner_text("#clock"), "Skyline Run loads with a course clock: " + page.inner_text("#clock").replace("\n", " "))
     page.keyboard.down("KeyW"); page.wait_for_function("openleague.game.cur.cars[0].body.pos[1] > 300", timeout=30000); page.keyboard.up("KeyW")
@@ -73,7 +73,7 @@ with sync_playwright() as p:
     page.screenshot(path=str(SHOTS / "m4-gizmo.png"))
     page.mouse.click(640, 200); page.wait_for_timeout(200)
     # start a fresh map and import a Blender file
-    ev(f"(() => {{ Object.assign({C}, {{ pieces: [], zones: [], assets: [], name: 'Import test', map: {{ base: 'open', sky: 'day', killZ: -800, ball: false }} }}); {G}.editor.sel = null; {G}.editor.refresh(); {G}.editor.panel(); }})()"); page.wait_for_timeout(200)
+    ev(f"(() => {{ Object.assign({C}, {{ pieces: [], zones: [], assets: [], name: 'Import test', map: {{ ...{C}.map, mode: 'default', base: 'open', sky: 'day', killZ: -800, ball: false }} }}); {G}.editor.sel = null; {G}.editor.refresh(); {G}.editor.panel(); }})()"); page.wait_for_timeout(200)
     page.set_input_files("#editor input[type=file]", str(glb)); page.wait_for_timeout(1500)
     page.screenshot(path=str(SHOTS / "m5-import.png"))
     info = ev(f"(() => {{ const c = {C}; return {{ p: c.pieces.map(p => [p.kind, p.w, p.l, p.h, p.z]), z: c.zones.map(z => [z.kind, z.x, z.y, z.z, z.w, z.h, z.rot]), a: c.assets.length }}; }})()")
@@ -97,7 +97,7 @@ with sync_playwright() as p:
     # survives a reload (3D file comes back from browser storage)
     start(); page.wait_for_timeout(1500); pos = ev(f"{G}.cur.cars[0].body.pos"); check(abs(pos[2] - 217) < 5, f"after a page reload the imported map is still there (z={pos[2]:.0f})")
     # park with ball
-    page.keyboard.press("Escape"); page.wait_for_timeout(200); page.click("button[data-tab=creative]"); page.wait_for_timeout(200); page.click("button[data-loadmap='1']"); page.wait_for_timeout(2500); page.screenshot(path=str(SHOTS / "m8-park.png"))
+    page.keyboard.press("Escape"); page.wait_for_timeout(200); page.click("button[data-tab=creative]"); page.wait_for_timeout(200); page.click("button[data-map-id=park]"); page.wait_for_timeout(2500); page.screenshot(path=str(SHOTS / "m8-park.png"))
     ev(f"{G}.courseApi.setBall([0, 2600, 100], [0, 1500, 0])")
     for _ in range(40):
         page.wait_for_timeout(250)

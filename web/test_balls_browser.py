@@ -31,7 +31,7 @@ with sync_playwright() as p:
     start(); G = "openleague.game"; C = G + ".settings.creative"; ev = page.evaluate; sel = "#editor "
     # a ball "model": an off-centre 2 x 1 x 1 box in metres
     sc2 = trimesh.Scene(); sc2.add_geometry(trimesh.creation.box((2, 1, 1)), node_name="crate", geom_name="crate", transform=T((5, 3, 0))); crate = glb.parent / "Crate Ball.glb"; sc2.export(str(crate))
-    ev(f"(() => {{ Object.assign({C}, {{ pieces: [], zones: [], assets: [], name: 'Balls', map: {{ base: 'arena', sky: 'night', killZ: -3000, ball: true }} }}); }})()")
+    ev(f"(() => {{ Object.assign({C}, {{ pieces: [], zones: [], assets: [], name: 'Balls', map: {{ ...{C}.map, mode: 'default', base: 'arena', sky: 'night', killZ: -3000, ball: true }} }}); }})()")
     page.keyboard.press("Tab"); page.wait_for_timeout(1200)
     # tooltips
     names = ev("[...document.querySelectorAll('#editor [data-add]')].map(b => b.dataset.add)"); bad = []

@@ -29,7 +29,7 @@ with sync_playwright() as p:
     def start():
         page.goto(url); page.wait_for_function("!document.getElementById('start').disabled", timeout=30000); page.click("#start"); page.wait_for_timeout(1200); page.focus("#view")
     start(); G = "openleague.game"; C = G + ".settings.creative"; ev = page.evaluate; sel = "#editor "
-    ev(f"(() => {{ Object.assign({C}, {{ pieces: [], zones: [], assets: [], name: 'Drag', map: {{ base: 'open', sky: 'day', killZ: -3000, ball: false }} }}); }})()")
+    ev(f"(() => {{ Object.assign({C}, {{ pieces: [], zones: [], assets: [], name: 'Drag', map: {{ ...{C}.map, mode: 'default', base: 'open', sky: 'day', killZ: -3000, ball: false }} }}); }})()")
     page.keyboard.press("Tab"); page.wait_for_timeout(1200)
     block = lambda **k: json.dumps({**dict(kind="block", x=0, y=0, z=0, rot=0, pitch=0, roll=0, w=1600, l=1600, h=100), **k})
     def scene(*pieces): ev(f"(() => {{ const e = {G}.editor; {C}.pieces = [{','.join(pieces)}]; {C}.zones = []; e.sel = null; e.refresh(); e.panel(); e.attach(); }})()"); page.wait_for_timeout(250)

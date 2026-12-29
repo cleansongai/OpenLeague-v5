@@ -9,7 +9,7 @@ export interface CourseApi {
   /** Put extra ball i in play at pos with vel, or take it out (pos null). */
   setExtra(i: number, pos: number[] | null, vel: number[]): void;
   message(text: string): void;
-  goal(team: number): void;
+  goal(team: number, ball?: number): void;
   enter(zone: string, carId: number): void;
 }
 const NOWHERE: Zone = { kind: 'start', name: '', x: 0, y: 0, z: 100, rot: 90, w: 0, l: 0, h: 0 }; // open world without a Start
@@ -49,7 +49,7 @@ export class Course {
     this.slots = ballSlots(zones);
   }
 
-  get timed() { return this.hasFinish; }
+  get timed() { return this.hasFinish && (this.map.mode === 'default' || this.map.mode === 'trials'); }
 
   /** A car standing at a zone, facing its arrow. */
   static carAt(c: CarState, z: Zone, side = 0): CarState {
@@ -130,15 +130,23 @@ export class Course {
   private home(i: number, api: CourseApi) { const z = this.zones[this.slots[i].zone]; api.setExtra(i, ballHome(z), [0, 0, z.hover ? 0 : -1]); }
 
   /** Fire a spawner by zone index or name. Uses a free ball, or its oldest one. */
-  spawn(which: number | string, api: CourseApi) {
+  spawn(which: number | string, api: CourseApi, aim?: number[]) {
     const zi = typeof which === 'number' ? which : this.zones.findIndex((z) => z.kind === 'ballspawn' && z.name === which), z = this.zones[zi];
     if (z?.kind !== 'ballspawn') return false;
     const mine = this.slots.map((s, i) => (s.zone === zi ? i : -1)).filter((i) => i >= 0); if (!mine.length) return false;
     const n = this.nextSlot.get(zi) ?? 0; this.nextSlot.set(zi, n + 1);
     const v = launchVel(z); if (Math.hypot(...v) < 1) v[2] = -1;
+    if (aim) { const h = Math.hypot(v[0], v[1]), d = Math.hypot(aim[0] - z.x, aim[1] - z.y) || 1; v[0] = ((aim[0] - z.x) / d) * h; v[1] = ((aim[1] - z.y) / d) * h; }
     api.setExtra(mine[n % mine.length], ballHome(z), v);
     return true;
   }
+
+  /** Fire the n-th spawner (wraps around) towards a point. */
+  throwAt(n: number, aim: number[], api: CourseApi) {
+    const k = this.zones.map((z, i) => (z.kind === 'ballspawn' ? i : -1)).filter((i) => i >= 0); return k.length > 0 && this.spawn(k[n % k.length], api, aim);
+  }
+  /** Put one ball back where it came from after a goal. */
+  sendHome(i: number, api: CourseApi) { if (this.slots[i]?.spawned) api.setExtra(i, null, []); else if (this.slots[i]) this.home(i, api); }
 
   private ball(cur: SimState, api: CourseApi) {
     this.zones.forEach((z, i) => { if (z.kind === 'ballspawn' && z.every! > 0 && this.timers[i]++ % Math.max(12, Math.round(z.every! * 120)) === 0) this.spawn(i, api); });
@@ -146,7 +154,7 @@ export class Course {
     cur.balls.forEach((b, i) => {
       if (!b.active || !this.slots[i]) return;
       if (b.body.pos[2] < this.map.killZ) { if (this.slots[i].spawned) api.setExtra(i, null, []); else this.home(i, api); return; }
-      if (this.map.base === 'arena' && Math.abs(b.body.pos[1]) > 5120 + this.zones[this.slots[i].zone].ball!.radius) { api.goal(b.body.pos[1] > 0 ? 0 : 1); return; } // the stadium's own goals
+      if (this.map.base === 'arena' && Math.abs(b.body.pos[1]) > 5120 + this.zones[this.slots[i].zone].ball!.radius) { api.goal(b.body.pos[1] > 0 ? 0 : 1, i); return; } // the stadium's own goals
       this.oneBall(i, b.body.pos, api);
     });
   }
@@ -158,7 +166,7 @@ export class Course {
       const key = `${i}:ball${k}`, now = inZone(z, x, y, h), was = this.inside.get(key) ?? false;
       this.inside.set(key, now);
       if (!now || was) continue;
-      if (z.kind === 'goal') { api.goal(z.team!); return; }
+      if (z.kind === 'goal') { api.goal(z.team!, k); return; }
       if (k < 0) api.setBall([...pos], launchVel(z)); else api.setExtra(k, [...pos], launchVel(z));
       return;
     }

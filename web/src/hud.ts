@@ -4,7 +4,7 @@ export interface HudState {
   boost: number; speed: number; supersonic: boolean; unlimited: boolean;
   showScore: boolean; score: number[]; paused: boolean; timeline: { pos: number; len: number } | null;
   ballCam: boolean; gamepad: string;
-  clock: string; countdown: number; mode: string;
+  clock: string; countdown: number; mode: string; blackout: string | null;
 }
 
 export class Hud {
@@ -12,14 +12,14 @@ export class Hud {
   private score: HTMLElement; private toastEl: HTMLElement; private help: HTMLElement; private timeline: HTMLElement;
   private bar: HTMLElement; private camLabel: HTMLElement; private pad: HTMLElement;
   private toastTimer = 0;
-  private clock: HTMLElement; private countdown: HTMLElement; private bannerEl: HTMLElement; private modeEl: HTMLElement; private scriptEl: HTMLElement;
+  private clock: HTMLElement; private countdown: HTMLElement; private bannerEl: HTMLElement; private modeEl: HTMLElement; private scriptEl: HTMLElement; private dark: HTMLElement;
 
   constructor(root: HTMLElement) {
     const $ = (s: string) => root.querySelector(s) as HTMLElement;
     this.boostNum = $('#boost-num'); this.boostRing = root.querySelector('#boost-ring') as SVGCircleElement;
     this.speed = $('#speed'); this.score = $('#score'); this.toastEl = $('#toast'); this.help = $('#help');
     this.timeline = $('#timeline'); this.bar = $('#timeline-bar'); this.camLabel = $('#cam'); this.pad = $('#pad');
-    this.clock = $('#clock'); this.countdown = $('#countdown'); this.bannerEl = $('#banner'); this.modeEl = $('#mode'); this.scriptEl = $('#script-status');
+    this.clock = $('#clock'); this.countdown = $('#countdown'); this.bannerEl = $('#banner'); this.modeEl = $('#mode'); this.scriptEl = $('#script-status'); this.dark = $('#blackout');
   }
 
   banner(title: string, sub: string) {
@@ -49,6 +49,7 @@ export class Hud {
     this.clock.textContent = s.clock; this.clock.hidden = !s.clock;
     this.countdown.textContent = s.countdown ? String(s.countdown) : ''; this.countdown.hidden = !s.countdown;
     this.modeEl.textContent = s.mode;
+    this.dark.hidden = s.blackout === null; if (s.blackout !== null) (this.dark.firstElementChild as HTMLElement).textContent = s.blackout;
   }
 
   toast(text: string, ms = 1400) {

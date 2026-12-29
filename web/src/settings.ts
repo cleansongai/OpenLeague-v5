@@ -120,7 +120,7 @@ export function loadSettings(extra: Partial<Settings> = {}): Settings {
     car,
     camera: { ...DEFAULT_SETTINGS.camera, ...saved.camera, ...extra.camera },
     keys: { ...saved.keys, ...extra.keys },
-    creative: { ...structuredClone(DEFAULT_CREATIVE), ...saved.creative, ...extra.creative, map: clampMap(cr.map),
+    creative: { ...structuredClone(DEFAULT_CREATIVE), ...saved.creative, ...extra.creative, map: clampMap(cr.map, cr.zones),
       pieces: (cr.pieces ?? []).map((p) => clampPiece(p)), zones: (cr.zones ?? []).map((z) => clampZone(z)), assets: cr.assets ?? [],
       car: { ...DEFAULT_CREATIVE.car, ...saved.creative?.car, ...extra.creative?.car } },
   };
@@ -145,4 +145,13 @@ const KEY_NAMES: Record<string, string> = {
 /** Readable name for a KeyboardEvent.code */
 export function keyLabel(code: string) {
   return KEY_NAMES[code] ?? code.replace(/^Key|^Digit|^Numpad/, '');
+}
+
+// Loading a template replaces the map you're on, so the last one you built is kept to go back to.
+const LAST_MAP = 'openleague.lastmap';
+type MapPart = Pick<Creative, 'name' | 'map' | 'pieces' | 'zones' | 'assets' | 'script' | 'scriptOn'>;
+const mapPart = ({ name, map, pieces, zones, assets, script, scriptOn }: Creative): MapPart => ({ name, map, pieces, zones, assets, script, scriptOn });
+export function backupMap(c: Creative) { try { localStorage.setItem(LAST_MAP, JSON.stringify(mapPart(c))); } catch { /* full or unavailable */ } }
+export function lastMap(): MapPart | null {
+  try { const m = JSON.parse(localStorage.getItem(LAST_MAP) ?? 'null') as MapPart | null; return m ? { ...m, map: clampMap(m.map, m.zones), pieces: m.pieces.map((p) => clampPiece(p)), zones: m.zones.map((z) => clampZone(z)) } : null; } catch { return null; }
 }
