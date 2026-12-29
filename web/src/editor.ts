@@ -33,6 +33,7 @@ export class Editor {
   private snap = true;
   private keys = new Set<string>();
   private look: { x: number; y: number } | null = null;
+  private pan: { x: number; y: number; depth: number; height: number } | null = null;
   private yaw = -Math.PI / 2; private pitch = -0.45; private speed = 2600;
   private undoStack: string[] = []; private redoStack: string[] = []; private before = '';
   private outline: THREE.BoxHelper | null = null;
@@ -48,21 +49,25 @@ export class Editor {
     root.addEventListener('keydown', (e) => { if ((e.target as HTMLElement).matches('input,select')) e.stopPropagation(); });
     addEventListener('keydown', (e) => this.key(e), true);
     addEventListener('keyup', (e) => this.keys.delete(e.code));
-    addEventListener('blur', () => { this.keys.clear(); this.look = null; });
+    addEventListener('blur', () => { this.keys.clear(); this.look = this.pan = null; });
     canvas.addEventListener('pointerdown', (e) => {
       if (!this.active) return;
       canvas.focus();
-      if (e.button === 2 || e.button === 1) { this.look = { x: e.clientX, y: e.clientY }; canvas.setPointerCapture(e.pointerId); }
+      if (e.button === 2) { this.look = { x: e.clientX, y: e.clientY }; canvas.setPointerCapture(e.pointerId); }
+      if (e.button === 1) { e.preventDefault(); this.pan = { x: e.clientX, y: e.clientY, ...this.grab(e.clientX, e.clientY) }; canvas.setPointerCapture(e.pointerId); canvas.style.cursor = 'grabbing'; }
       if (e.button === 0 && !this.gizmo?.axis) this.downAt = { x: e.clientX, y: e.clientY };
     });
     canvas.addEventListener('pointermove', (e) => {
+      if (this.pan && (!this.active || !(e.buttons & 4))) this.endPan();
+      if (this.active && this.pan) { this.panTo(e.clientX, e.clientY); this.pan.x = e.clientX; this.pan.y = e.clientY; return; }
       if (!this.active || !this.look) return;
       this.yaw += (e.clientX - this.look.x) * 0.0032; this.pitch = Math.max(-1.55, Math.min(1.55, this.pitch - (e.clientY - this.look.y) * 0.0032));
       this.look = { x: e.clientX, y: e.clientY };
     });
     canvas.addEventListener('pointerup', (e) => {
+      if (e.button === 1) this.endPan();
       if (!this.active) return;
-      if (e.button === 2 || e.button === 1) this.look = null;
+      if (e.button === 2) this.look = null;
       if (e.button === 0 && this.downAt && Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) < 5) this.pick(e.clientX, e.clientY);
       this.downAt = null;
     });
@@ -90,7 +95,7 @@ export class Editor {
     if (this.active) this.attach();
   }
   close() {
-    this.active = false; this.root.hidden = true; document.body.classList.remove('editing'); this.keys.clear(); this.look = null;
+    this.active = false; this.root.hidden = true; document.body.classList.remove('editing'); this.keys.clear(); this.look = null; this.endPan();
     this.gizmo?.detach(); this.setOutline(null);
   }
   resize(w: number, h: number) { this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); }
@@ -100,6 +105,29 @@ export class Editor {
   private move(v: THREE.Vector3) {
     const f = this.dir(), r = new THREE.Vector3().crossVectors(f, new THREE.Vector3(0, 1, 0)).normalize();
     this.cam.position.addScaledVector(r, v.x).addScaledVector(f, -v.z); this.cam.position.y += v.y;
+  }
+  private endPan() { if (this.pan) this.canvas.style.cursor = ''; this.pan = null; }
+  /** What the cursor grabs: its distance and height. Empty sky grabs a level 2500 uu ahead. */
+  private grab(x: number, y: number) {
+    let d = this.hit(x, y)[0]?.distance ?? Infinity; const dir = this.ray.ray.direction;
+    if (this.c.map.base === 'arena' && dir.y < -0.02) { const floor = -this.cam.position.y / dir.y; if (floor > 0) d = Math.min(d, floor); }
+    const depth = Number.isFinite(d) ? Math.max(200, Math.min(9000, d)) : 2500;
+    return { depth, height: this.cam.position.y + dir.y * depth };
+  }
+  /** Slide level across the map so the grabbed spot stays under the cursor. */
+  private panTo(x: number, y: number) {
+    const p = this.pan!, at = (px: number, py: number) => {
+      const r = this.canvas.getBoundingClientRect();
+      this.ray.setFromCamera(new THREE.Vector2(((px - r.left) / r.width) * 2 - 1, -((py - r.top) / r.height) * 2 + 1), this.cam);
+      const t = (p.height - this.cam.position.y) / this.ray.ray.direction.y;
+      return t > 0 && t < p.depth * 3 ? this.ray.ray.direction.clone().multiplyScalar(t) : null;
+    };
+    this.cam.updateMatrixWorld(true);
+    const a = at(p.x, p.y), b = at(x, y), c = Math.cos(this.yaw), s = Math.sin(this.yaw);
+    if (a && b) { this.cam.position.x += a.x - b.x; this.cam.position.z += a.z - b.z; return; }
+    // Looking along the horizon there's no spot to follow, so move by the grab distance instead
+    const k = (2 * Math.tan((this.cam.fov * Math.PI) / 360) * p.depth) / this.canvas.clientHeight, fwd = (y - p.y) * k * 1.5, side = (p.x - x) * k;
+    this.cam.position.x += c * fwd - s * side; this.cam.position.z += s * fwd + c * side;
   }
   frame(dt: number, time: number) {
     const k = this.keys, fast = k.has('ShiftLeft') || k.has('ShiftRight') ? 3 : 1, d = this.speed * fast * dt;
@@ -282,7 +310,7 @@ export class Editor {
       <label><span>Reset below</span><input type="number" data-map="killZ" step="100" value="${c.map.killZ}"></label>
       <label class="tick"><input type="checkbox" data-map="ball"${c.map.ball ? ' checked' : ''}><span>Ball</span></label></div>
       <p>${c.pieces.length} pieces, ${c.zones.length} zones${c.assets.length ? `, ${c.assets.length} imported files` : ''}</p>
-      <p>Click something to edit it. Hold the right mouse button to look, W A S D to fly, Q E down and up, Shift faster.</p>`;
+      <p>Click something to edit it. Drag with the middle mouse button to move around the map, hold the right button to look, W A S D to fly, Q E down and up, Shift faster.</p>`;
     if (it && this.sel?.type === 'piece') {
       const p = it as Piece, m = p.move, name = p.kind === 'mesh' ? c.assets.find((a) => a.id === p.asset)?.name ?? '3D model' : PIECE_KINDS.find((k) => k.kind === p.kind)!.name;
       ins = `<h3>${esc(name)}</h3><div class="grid3">${n('x', 'X', p.x, 50)}${n('y', 'Y', p.y, 50)}${n('z', 'Height', p.z, 50)}${n('rot', 'Turn°', p.rot, 5)}${n('pitch', 'Pitch°', p.pitch, 5)}${n('roll', 'Roll°', p.roll, 5)}${n('w', 'Width', p.w, 50)}${n('l', 'Length', p.l, 50)}${n('h', 'Tall', p.h, 50)}</div>

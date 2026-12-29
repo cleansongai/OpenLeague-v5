@@ -42,6 +42,15 @@ with sync_playwright() as p:
     page.keyboard.press("Tab"); page.wait_for_timeout(1500)
     check(not page.is_hidden(".ed-bar"), "Tab opens the editor"); n = ev(f"{C}.pieces.length")
     page.screenshot(path=str(SHOTS / "m3-editor.png"))
+    # middle-mouse drag: the spot under the cursor should follow the mouse, at the same height and angle
+    PICK = "([x, y]) => { const e = openleague.game.editor; e.cam.updateMatrixWorld(true); const h = e.hit(x, y).find(h => h.object.isMesh); return h && h.point.toArray(); }"
+    CAM = "(() => { const e = openleague.game.editor; return [...e.cam.position.toArray(), e.yaw, e.pitch]; })()"
+    spot = ev(PICK, [560, 560]); c0 = ev(CAM)
+    page.mouse.move(560, 560); page.mouse.down(button="middle"); page.mouse.move(660, 600, steps=5); page.mouse.up(button="middle"); page.wait_for_timeout(400)
+    c1 = ev(CAM); after = ev(PICK, [660, 600]); off = ((spot[0]-after[0])**2 + (spot[2]-after[2])**2) ** .5; moved = ((c1[0]-c0[0])**2 + (c1[2]-c0[2])**2) ** .5
+    check(moved > 50 and abs(c1[1]-c0[1]) < 1 and c1[3:] == c0[3:], f"middle-mouse drag slides the camera level ({moved:.0f} uu)")
+    check(off < moved * 0.05 + 2, f"the ground follows the cursor (off by {off:.0f} uu of {moved:.0f})")
+    page.mouse.move(400, 400); page.wait_for_timeout(200); check(ev(CAM) == c1, "and stops when the button is released"); page.mouse.move(640, 360)
     page.click("#editor button[data-add=ring]"); page.wait_for_timeout(300)
     check(ev(f"{C}.pieces.length") == n + 1, "add a ring")
     page.fill("#editor input[data-f=h]", "1000"); page.keyboard.press("Tab"); page.wait_for_timeout(300)

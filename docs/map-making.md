@@ -5,6 +5,7 @@ cook or load step, and collision is made for you. **T** drops the car where you'
 
 | | |
 |---|---|
+| Move around the map | drag with the middle mouse button |
 | Look / fly | hold right mouse, W A S D, Q E down and up, Shift faster, wheel forward |
 | Select | click (click again for what's behind), Esc to clear |
 | Move, rotate, scale | G, R, S, then drag the handles |
