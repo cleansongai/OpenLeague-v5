@@ -3,12 +3,21 @@
 import * as THREE from 'three';
 import { toThree } from './camera.ts';
 import type { World } from './render.ts';
-import { anglesFromQuat } from './mapview.ts';
+import { anglesFromQuat, pieceQuat } from './mapview.ts';
+import { align, rest, squareUp, type V3 } from './snap.ts';
 import type { Creative } from './settings.ts';
 import { BALL_PRESETS, ballSlots, clampPiece, clampZone, localTriangles, MAX_BALLS, PIECE_KINDS, ZONE_KINDS, zoneStyle, type Move, type Piece, type PieceKind, type Zone, type ZoneKind } from './pieces.ts';
 import { ACCEPT, importFile } from './assets.ts';
 
 const count = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+/** Drag from the palette (create) or of a selected object (move along surfaces). */
+interface Drag {
+  kind: string | null;              // null = an existing object
+  node: THREE.Object3D; item: Piece | Zone; before: string; prevSel: Sel | null;
+  rot: number; turn: number; tilt: { pitch: number; roll: number };
+  offset: [number, number];         // from the cursor's spot to the object's centre, so it doesn't jump
+  x: number; y: number; over: boolean; free: boolean; lean: boolean;
+}
 const isBall = (z: Zone) => z.kind === 'ball' || z.kind === 'ballspawn';
 
 /** Small shaded drawing of a shape for its tooltip, made from the same triangles you drive on. */
@@ -64,6 +73,12 @@ export class Editor {
   private downAt: { x: number; y: number } | null = null;
   private busy = '';
   private tip = document.createElement('div');
+  private hint = document.createElement('div');
+  private arm: { x: number; y: number; piece?: PieceKind; zone?: ZoneKind } | null = null;
+  private drag: Drag | null = null;
+  private level = 0;                 // height of the last surface dragged over, for placing past its edge
+  private guides: THREE.BoxHelper[] = [];
+  private noClickUntil = 0;
 
   constructor(root: HTMLElement, canvas: HTMLCanvasElement, world: World, host: EditorHost) {
     this.root = root; this.canvas = canvas; this.world = world; this.host = host;
@@ -73,14 +88,34 @@ export class Editor {
     root.addEventListener('keydown', (e) => { if ((e.target as HTMLElement).matches('input,select')) e.stopPropagation(); });
     addEventListener('keydown', (e) => this.key(e), true);
     addEventListener('keyup', (e) => this.keys.delete(e.code));
-    addEventListener('blur', () => { this.keys.clear(); this.look = this.pan = null; });
+    addEventListener('blur', () => { this.keys.clear(); this.look = this.pan = null; this.endDrag(false); });
     canvas.addEventListener('pointerdown', (e) => {
       if (!this.active) return;
       canvas.focus();
       if (e.button === 2) { this.look = { x: e.clientX, y: e.clientY }; canvas.setPointerCapture(e.pointerId); }
       if (e.button === 1) { e.preventDefault(); this.pan = { x: e.clientX, y: e.clientY, ...this.grab(e.clientX, e.clientY) }; canvas.setPointerCapture(e.pointerId); canvas.style.cursor = 'grabbing'; }
-      if (e.button === 0 && !this.gizmo?.axis) this.downAt = { x: e.clientX, y: e.clientY };
+      if (e.button === 0 && !this.gizmo?.axis) {
+        this.downAt = { x: e.clientX, y: e.clientY };
+        const top = this.nodeAt(e.clientX, e.clientY); if (this.sel && top && top === this.node()) this.arm = { x: e.clientX, y: e.clientY };
+      }
     });
+    // Drag from the palette, or drag the selected object. A press without movement is still an ordinary click.
+    root.addEventListener('pointerdown', (e) => {
+      const b = (e.target as HTMLElement).closest?.('[data-add],[data-zone]') as HTMLElement | null;
+      if (this.active && b && e.button === 0 && e.pointerType !== 'touch') this.arm = { x: e.clientX, y: e.clientY, piece: b.dataset.add as PieceKind, zone: b.dataset.zone as ZoneKind };
+    });
+    addEventListener('pointermove', (e) => {
+      if (!this.arm && !this.drag) return;
+      if (!(e.buttons & 1)) { this.arm = null; this.endDrag(false); return; }
+      if (this.arm && Math.hypot(e.clientX - this.arm.x, e.clientY - this.arm.y) > 6) { const a = this.arm; this.arm = null; this.beginDrag(a); }
+      const d = this.drag; if (!d) return;
+      d.x = e.clientX; d.y = e.clientY; d.free = e.ctrlKey || e.metaKey; d.lean = e.shiftKey; d.over = document.elementFromPoint(e.clientX, e.clientY) === this.canvas;
+    });
+    addEventListener('pointerup', (e) => { if (e.button !== 0) return; this.arm = null; if (this.noClickUntil > performance.now()) this.noClickUntil = performance.now() + 80; if (this.drag) { this.noClickUntil = performance.now() + 80; this.downAt = null; this.endDrag(this.drag.over); } }, true);
+    addEventListener('pointercancel', () => { this.arm = null; this.endDrag(false); });
+    addEventListener('keyup', (e) => this.dragKeys(e), true);
+    addEventListener('wheel', (e) => { if (!this.drag) return; e.preventDefault(); e.stopImmediatePropagation(); this.drag.turn += Math.sign(e.deltaY || e.deltaX) * 15; }, { passive: false, capture: true });
+    this.hint.id = 'ed-hint'; this.hint.hidden = true; document.body.append(this.hint);
     canvas.addEventListener('pointermove', (e) => {
       if (this.pan && (!this.active || !(e.buttons & 4))) this.endPan();
       if (this.active && this.pan) { this.panTo(e.clientX, e.clientY); this.pan.x = e.clientX; this.pan.y = e.clientY; return; }
@@ -117,12 +152,13 @@ export class Editor {
     if (!this.gizmo) {
       const { TransformControls } = await import('three/addons/controls/TransformControls.js');
       const g = new TransformControls(this.cam, this.canvas) as unknown as Controls;
-      g.addEventListener('dragging-changed', (e) => { if (e.value) this.before = this.snapshot(); else this.commitGizmo(); });
+      g.addEventListener('dragging-changed', (e) => { this.world.map.held = e.value ? this.node() : null; if (e.value) this.before = this.snapshot(); else this.commitGizmo(); });
       this.gizmo = g; this.world.scene.add(g.getHelper()); this.applyMode();
     }
     if (this.active) this.attach();
   }
   close() {
+    this.arm = null; this.endDrag(false);
     this.active = false; this.root.hidden = true; this.tip.hidden = true; document.body.classList.remove('editing'); this.keys.clear(); this.look = null; this.endPan();
     this.gizmo?.detach(); this.setOutline(null);
   }
@@ -173,9 +209,10 @@ export class Editor {
     const typing = document.activeElement?.matches('input,select,textarea') && this.root.contains(document.activeElement);
     if (!typing) this.move(new THREE.Vector3(((k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0)) * d, ((k.has('KeyE') ? 1 : 0) - (k.has('KeyQ') ? 1 : 0)) * d, ((k.has('KeyS') ? 1 : 0) - (k.has('KeyW') ? 1 : 0)) * d));
     this.cam.lookAt(this.cam.position.clone().add(this.dir()));
+    if (this.drag) this.dragFrame();
     this.outline?.update();
-    // Moving pieces rest while selected, so the gizmo has something still to hold
-    this.world.map.update(this.sel ? 0 : time * 120, this.cam.position.clone().addScaledVector(this.dir(), 1500), this.cam.position, null);
+    // Moving pieces rest while something is selected or dragged, so there's something still to hold
+    this.world.map.update(this.sel || this.drag ? null : time * 120, this.cam.position.clone().addScaledVector(this.dir(), 1500), this.cam.position, null);
   }
 
   // ---------------- data ----------------
@@ -243,17 +280,105 @@ export class Editor {
   }
   private facing() { const d = Math.round((this.yaw * 180) / Math.PI / 15) * 15; return ((d % 360) + 360) % 360; }
 
-  private addPiece(kind: PieceKind) {
-    const k = PIECE_KINDS.find((q) => q.kind === kind)!, [x, y, z] = this.dropPoint();
-    this.edit(() => { this.c.pieces.push(clampPiece({ kind, x, y, z, rot: this.facing() - 90, w: k.w, l: k.l, h: k.h })); this.sel = { type: 'piece', index: this.c.pieces.length - 1 }; });
+  /** Add an object to the map's lists (without saving). Returns false if it isn't allowed. */
+  private create(piece: PieceKind | undefined, zone: ZoneKind | undefined, x: number, y: number, z: number): boolean {
+    const c = this.c;
+    if (piece) {
+      const k = PIECE_KINDS.find((q) => q.kind === piece)!;
+      c.pieces.push(clampPiece({ kind: piece, x, y, z, rot: this.facing() - 90, w: k.w, l: k.l, h: k.h })); this.sel = { type: 'piece', index: c.pieces.length - 1 }; return true;
+    }
+    const kind = zone!, n = c.zones.filter((q) => q.kind === kind).length + 1;
+    if (isBall({ kind } as Zone) && ballSlots(c.zones).length >= MAX_BALLS) { this.host.toast(`${MAX_BALLS} balls at most, counting each spawner's limit`); return false; }
+    c.zones.push(clampZone({ kind, name: `${zoneStyle(kind).name} ${n}`, x, y, z, rot: this.facing(), order: Math.max(0, ...c.zones.map((q) => q.order ?? 0)) + 1 }));
+    this.sel = { type: 'zone', index: c.zones.length - 1 }; return true;
   }
-  private addZone(kind: ZoneKind) {
-    const [x, y, z] = this.dropPoint(), n = this.c.zones.filter((q) => q.kind === kind).length + 1;
-    this.edit(() => {
-      if (isBall({ kind } as Zone) && ballSlots(this.c.zones).length >= MAX_BALLS) { this.host.toast(`${MAX_BALLS} balls at most, counting each spawner's limit`); return; }
-      this.c.zones.push(clampZone({ kind, name: `${zoneStyle(kind).name} ${n}`, x, y, z, rot: this.facing(), order: Math.max(0, ...this.c.zones.map((q) => q.order ?? 0)) + 1 }));
-      this.sel = { type: 'zone', index: this.c.zones.length - 1 };
-    });
+  private add(piece?: PieceKind, zone?: ZoneKind) { const p = this.dropPoint(); this.edit(() => { this.create(piece, zone, ...p); }); }
+
+  // ---------------- drag to place ----------------
+  private dragKeys(e: KeyboardEvent) { if (this.drag) { this.drag.free = e.ctrlKey || e.metaKey; this.drag.lean = e.shiftKey; } }
+  private nodeAt(x: number, y: number) { let o: THREE.Object3D | null = this.hit(x, y)[0]?.object ?? null; while (o && !o.userData.node) o = o.parent; return o; }
+
+  /** The solid surface under a screen point, ignoring the dragged object. */
+  private surfaceAt(x: number, y: number, skip: THREE.Object3D | null): { point: V3; normal: V3; piece: Piece | null; dist: number } | null {
+    const r = this.canvas.getBoundingClientRect(); this.cam.updateMatrixWorld(true);
+    this.ray.setFromCamera(new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1), this.cam);
+    for (const h of this.ray.intersectObjects(this.world.surfaces(skip), true)) {
+      if (!(h.object as THREE.Mesh).isMesh || !h.face || h.distance > 30000) continue;
+      const n = h.face.normal.clone().transformDirection(h.object.matrixWorld); if (n.dot(this.ray.ray.direction) > 0) n.negate();
+      let o: THREE.Object3D | null = h.object; while (o && !o.userData.node) o = o.parent;
+      const point: V3 = [h.point.x, h.point.z, h.point.y], normal: V3 = [n.x, n.z, n.y];
+      if (!o) { // stadium: look through its walls and roof when the camera is outside
+        const inGoal = Math.abs(point[1]) > 5125, mid: V3 = inGoal ? [0, Math.sign(point[1]) * 5500, 320] : [0, 0, 1022];
+        if (normal[0] * (mid[0] - point[0]) + normal[1] * (mid[1] - point[1]) + normal[2] * (mid[2] - point[2]) < 0) continue; // seen from its outer side
+      }
+      return { point, normal, piece: o ? this.c.pieces[o.userData.node.index] : null, dist: h.distance };
+    }
+    return null;
+  }
+
+  private beginDrag(a: { x: number; y: number; piece?: PieceKind; zone?: ZoneKind }) {
+    const before = this.snapshot(), prevSel = this.sel, fresh = !!(a.piece || a.zone); this.tip.hidden = true;
+    if (fresh) { if (!this.create(a.piece, a.zone, 0, 0, 0)) return; this.refresh(); }
+    const node = this.node(), item = this.item(); if (!node || !item) return;
+    const p = item as Piece, s = fresh ? null : this.surfaceAt(a.x, a.y, node), lim = Math.max(item.w, item.l) / 2;
+    const off = (v: number) => Math.max(-lim, Math.min(lim, v));
+    this.gizmo?.detach(); this.setOutline(node); this.world.map.held = node;
+    if (s && s.normal[2] > 0.5) this.level = s.point[2]; else if (fresh && this.c.map.base === 'arena') this.level = 0;
+    this.drag = { kind: fresh ? a.piece ?? a.zone! : null, node, item, before, prevSel, rot: item.rot, turn: 0, tilt: { pitch: p.pitch ?? 0, roll: p.roll ?? 0 },
+      offset: s && s.normal[2] > 0.5 ? [off(item.x - s.point[0]), off(item.y - s.point[1])] : [0, 0], x: a.x, y: a.y, over: !fresh, free: false, lean: false };
+    node.visible = !fresh; document.body.classList.add('dragging');
+    this.hint.innerHTML = '<span><kbd>Wheel</kbd> turn</span><span><kbd>Shift</kbd> tilt to surface</span><span><kbd>Ctrl</kbd> no snapping</span><span><kbd>Esc</kbd> cancel</span>'; this.hint.hidden = false;
+  }
+
+  /** Once per frame while dragging, so flying around at the same time works too. */
+  private dragFrame() {
+    const d = this.drag!, it = d.item, p = it as Piece, isPiece = this.sel!.type === 'piece';
+    d.node.visible = d.over; if (!d.over) { this.showGuides([]); return; }
+    const s = this.surfaceAt(d.x, d.y, d.node), snap = this.snap && !d.free; let pos: V3, normal: V3 | null = null, dist = 2500;
+    it.rot = d.rot + d.turn;
+    if (isPiece) { p.pitch = d.tilt.pitch; p.roll = d.tilt.roll; }
+    if (s) {
+      dist = s.dist; normal = s.normal;
+      if (d.kind && snap && s.piece && !(s.piece.pitch % 360) && !(s.piece.roll % 360)) it.rot = squareUp(d.rot, s.piece.rot) + d.turn; // new objects square up with what they land on
+      if (normal[2] > 0.5) this.level = s.point[2];
+      const on = normal[2] > 0.5 ? ([s.point[0] + d.offset[0], s.point[1] + d.offset[1], s.point[2]] as V3) : s.point;
+      if (d.lean && isPiece) {
+        const up = new THREE.Vector3(normal[0], normal[2], normal[1]), q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), up).multiply(pieceQuat({ rot: it.rot }));
+        const a = anglesFromQuat(q); p.rot = a.rot; p.pitch = a.pitch; p.roll = a.roll; pos = s.point;
+      } else pos = rest(it, { point: on, normal });
+      // Against a wall, don't sink below the foot of what it's pressed to (or the pitch)
+      if (normal[2] < 0.5 && !d.lean) pos[2] = Math.max(pos[2], s.piece && !d.free ? s.piece.z : this.c.map.base === 'arena' ? 0 : -Infinity);
+    } else {
+      // Nothing there: carry on level with the last surface, so a road can be extended past its edge
+      const o = this.cam.position, r = this.ray.ray.direction, t = (this.level - o.y) / r.y;
+      if (t > 0 && t < 12000) { dist = t; const flush = isPiece && p.kind === 'block'; pos = [o.x + r.x * t + d.offset[0], o.z + r.z * t + d.offset[1], this.level - (flush ? p.h : 0)]; normal = [0, 0, 1]; }
+      else pos = [o.x + r.x * 2500, o.z + r.z * 2500, o.y + r.y * 2500 - it.h / 2];
+    }
+    let near: Piece[] = [];
+    if (snap && !(d.lean && isPiece)) {
+      const px = (2 * Math.tan((this.cam.fov * Math.PI) / 360) * dist) / this.canvas.clientHeight;
+      const a = align(it, pos, this.c.pieces.filter((q) => q !== it), normal, Math.max(25, Math.min(400, px * 16))); pos = a.pos; near = a.with;
+    }
+    it.x = pos[0]; it.y = pos[1]; it.z = pos[2];
+    toThree(it.x, it.y, it.z, d.node.position);
+    if (isPiece) d.node.quaternion.copy(pieceQuat(p)); else d.node.rotation.set(0, (-it.rot * Math.PI) / 180, 0);
+    d.node.updateMatrixWorld(true);
+    this.showGuides(near);
+  }
+  /** Blue outlines around the pieces it's lined up with. */
+  private showGuides(list: Piece[]) {
+    this.guides.forEach((g) => { this.world.scene.remove(g); g.dispose(); });
+    this.guides = list.map((p) => { const n = this.world.map.nodes.find((q) => q.type === 'piece' && this.c.pieces[q.index] === p)!; const g = new THREE.BoxHelper(n.obj, 0x38bdf8); this.world.scene.add(g); return g; });
+  }
+  private endDrag(keep: boolean) {
+    const d = this.drag; if (!d) return;
+    if (keep) this.dragFrame(); // the pointer may have moved since the last frame
+    this.drag = null; this.showGuides([]); this.hint.hidden = true; document.body.classList.remove('dragging');
+    if (keep) {
+      if (this.sel!.type === 'piece') this.c.pieces[this.sel!.index] = clampPiece(d.item as Piece); else this.c.zones[this.sel!.index] = clampZone(d.item as Zone);
+      this.record(d.before);
+    } else { Object.assign(this.c, JSON.parse(d.before)); this.sel = d.prevSel; }
+    this.refresh(); this.panel(); this.attach();
   }
   private remove() { if (!this.sel) return; const s = this.sel; this.edit(() => { (s.type === 'piece' ? this.c.pieces : this.c.zones).splice(s.index, 1); this.sel = null; }); }
   private duplicate() {
@@ -314,6 +439,10 @@ export class Editor {
     if (!this.active || this.host.menuOpen()) return;
     if ((e.target as HTMLElement).matches?.('input,select,textarea')) { if (e.code === 'Escape' || e.code === 'Enter') (e.target as HTMLElement).blur(); return; }
     const ctrl = e.ctrlKey || e.metaKey, stop = () => { e.preventDefault(); e.stopImmediatePropagation(); };
+    if (this.drag) { // only cancelling and flying while something is on the cursor
+      stop(); this.dragKeys(e); if (e.code === 'Escape') { this.noClickUntil = performance.now() + 5000; this.endDrag(false); } else if (/^Key[WASDQE]$/.test(e.code)) this.keys.add(e.code);
+      return;
+    }
     if (e.code === 'Tab') { stop(); this.host.play(); return; }
     if (e.code === 'Escape') { stop(); if (this.sel) { this.sel = null; this.panel(); this.attach(); } else this.host.menu(); return; }
     if (ctrl && e.code === 'KeyZ') { stop(); if (e.shiftKey) this.step(this.redoStack, this.undoStack); else this.step(this.undoStack, this.redoStack); return; }
@@ -328,10 +457,10 @@ export class Editor {
     this.keys.add(e.code); if (!ctrl) stop();
   }
   private click(e: Event) {
+    if (performance.now() < this.noClickUntil) return; // the end of a drag, not a click
     const t = (e.target as HTMLElement).closest('button') as HTMLButtonElement | null; if (!t) return;
     const d = t.dataset; t.blur();
-    if (d.add) this.addPiece(d.add as PieceKind);
-    else if (d.zone) this.addZone(d.zone as ZoneKind);
+    if (d.add || d.zone) this.add(d.add as PieceKind, d.zone as ZoneKind);
     else if (d.mode) { this.mode = d.mode as typeof this.mode; this.applyMode(); this.panel(); }
     else if (d.act === 'play') this.host.play();
     else if (d.act === 'here') this.playHere();
@@ -384,7 +513,7 @@ export class Editor {
         <button data-wipe="balls" data-tip="Removes placed balls and spawners, and turns the main ball off.">All balls</button>
         <button data-wipe="objects" data-tip="Removes every shape, imported model and gameplay zone. Balls stay.">All objects</button>
         <button data-wipe="all" class="danger" data-tip="Removes objects, balls and imported files. World and sky stay as they are.">Everything</button></div>
-      <p>Click something to edit it. Drag with the middle mouse button to move around the map, hold the right button to look, W A S D to fly, Q E down and up, Shift faster.</p>`;
+      <p>Drag shapes from the left onto the map: they snap to what's under the cursor. Click something to edit it, then drag it to slide it along surfaces. Drag with the middle mouse button to move around the map, hold the right button to look, W A S D to fly, Q E down and up, Shift faster.</p>`;
     if (it && this.sel?.type === 'piece') {
       const p = it as Piece, m = p.move, name = p.kind === 'mesh' ? c.assets.find((a) => a.id === p.asset)?.name ?? '3D model' : PIECE_KINDS.find((k) => k.kind === p.kind)!.name;
       ins = `<h3>${esc(name)}</h3><div class="grid3">${n('x', 'X', p.x, 50)}${n('y', 'Y', p.y, 50)}${n('z', 'Height', p.z, 50)}${n('rot', 'Turn°', p.rot, 5)}${n('pitch', 'Pitch°', p.pitch, 5)}${n('roll', 'Roll°', p.roll, 5)}${n('w', 'Width', p.w, 50)}${n('l', 'Length', p.l, 50)}${n('h', 'Tall', p.h, 50)}</div>
@@ -413,7 +542,7 @@ export class Editor {
         <button data-mode="translate"${on(this.mode === 'translate')}>Move <kbd>G</kbd></button><button data-mode="rotate"${on(this.mode === 'rotate')}>Rotate <kbd>R</kbd></button><button data-mode="scale"${on(this.mode === 'scale')}>Scale <kbd>S</kbd></button><button data-act="snap"${on(this.snap)} aria-pressed="${this.snap}">Snap</button><i></i>
         <button data-act="undo"${this.undoStack.length ? '' : ' disabled'}>Undo</button><button data-act="redo"${this.redoStack.length ? '' : ' disabled'}>Redo</button><button data-act="menu">Menu</button></div>
       <div class="ed-side ed-add"><h3>Import a 3D file</h3><label class="filebtn">Choose or drop a file<input type="file" accept="${ACCEPT}"></label><p>${this.busy ? esc(this.busy) : '.glb .fbx .obj .stl, straight from Blender. Collision is automatic.'}</p>
-        <h3>Shapes</h3><div class="chips">${PIECE_KINDS.map((k) => `<button data-add="${k.kind}" data-tip="piece:${k.kind}" aria-description="${esc(k.help)}">${k.name}</button>`).join('')}</div>
+        <h3>Shapes</h3><p>Drag onto the map, or click to add in the middle.</p><div class="chips">${PIECE_KINDS.map((k) => `<button data-add="${k.kind}" data-tip="piece:${k.kind}" aria-description="${esc(k.help)}">${k.name}</button>`).join('')}</div>
         <h3>Balls</h3><div class="chips">${chips(true)}</div>
         <h3>Gameplay</h3><div class="chips">${chips(false)}</div></div>
       <div class="ed-side ed-ins">${ins}${it ? '<div class="chips"><button data-act="dup">Duplicate <kbd>Shift D</kbd></button><button data-act="del">Delete <kbd>X</kbd></button></div>' : ''}</div>`;

@@ -7,6 +7,9 @@ cook or load step, and collision is made for you. **T** drops the car where you'
 |---|---|
 | Move around the map | drag with the middle mouse button |
 | Look / fly | hold right mouse, W A S D, Q E down and up, Shift faster, wheel forward |
+| Place | drag a shape, ball or zone from the left panel. It rests on whatever is under the cursor and lines up with nearby pieces |
+| While dragging | wheel turns it 15°, Shift tilts it to the surface, Ctrl turns snapping off, Esc cancels |
+| Slide | drag a selected object along surfaces |
 | Select | click (click again for what's behind), Esc to clear |
 | Move, rotate, scale | G, R, S, then drag the handles |
 | Duplicate, delete, focus | Shift+D, X, F |

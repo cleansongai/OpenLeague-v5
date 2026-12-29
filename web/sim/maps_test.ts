@@ -6,6 +6,7 @@ import { pieceTriangles, orientedTriangles, isMoving, motionOf, motionPose, rota
 import { Course, fmtTime, type CourseApi } from '../src/course.ts';
 import { BUILT_IN_MAPS, type BuiltInMap } from '../src/maps.ts';
 import { exportMod, importMod } from '../src/mod.ts';
+import { align, rest, squareUp } from '../src/snap.ts';
 
 let fails = 0;
 const check = (ok: boolean, msg: string) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${msg}`); if (!ok) fails++; };
@@ -54,6 +55,23 @@ const apiFor = (a: Arena, log: string[]): CourseApi => ({ setCar: (c) => a.setCa
   check(Math.abs(b.pos[0] - 3000) < 1 && Math.abs(b.vel[0] - 1200) < 2 && Math.abs(b.vel[1]) < 2, `teleport keeps speed and turns it to the exit's direction (${b.vel.map((v) => v.toFixed(0))})`);
   a.setCar(Course.carAt(car, zs[2])); c.tick(a.getState(), api); b = a.getState().cars[0].body;
   check(Math.abs(b.vel[2] - 2000) < 2, `launcher throws straight up (${b.vel[2].toFixed(0)} uu/s)`); a.destroy();
+}
+
+// ---- drag-to-place snapping ----
+{
+  const deck = clampPiece({ kind: 'block', x: 1000, y: 0, z: 0, w: 800, l: 1200, h: 100 }), b = clampPiece({ kind: 'block', w: 400, l: 600, h: 200 }), eq = (a: number[], e: number[]) => a.every((v, k) => Math.abs(v - e[k]) < 0.02);
+  check(eq(rest(b, { point: [0, 0, 100], normal: [0, 0, 1] }), [0, 0, 100]), 'rests on a floor');
+  check(eq(rest(b, { point: [600, 0, 500], normal: [-1, 0, 0] }), [400, 0, 400]), 'presses flat against a wall, held by its middle');
+  check(eq(rest({ ...b, rot: 90 }, { point: [600, 0, 500], normal: [-1, 0, 0] }), [300, 0, 400]), 'a turned piece uses its turned size');
+  check(eq(rest(b, { point: [0, 0, 2000], normal: [0, 0, -1] }), [0, 0, 1800]), 'hangs from a ceiling');
+  const ball = clampZone({ kind: 'ball', ball: { radius: 100 } as never }); check(eq(rest(ball, { point: [0, 0, 0], normal: [0, 0, 1] }), [0, 0, 0]) && eq(rest(ball, { point: [500, 0, 300], normal: [-1, 0, 0] }), [400, 0, 200]), 'a ball touches with its surface');
+  let r = align(b, [375, 480, 0], [deck], [0, 0, 1], 60); check(Math.abs(r.pos[0] - 400) < 0.02, `edges meet the neighbour (x ${r.pos[0]})`);
+  r = align(b, [380, 30, 0], [deck], [0, 0, 1], 60); check(eq(r.pos, [400, 0, 0]) && r.with[0] === deck, `side touching and centres in line (${r.pos})`);
+  r = align(b, [780, 280, 100], [deck], [0, 0, 1], 60); check(eq(r.pos, [800, 300, 100]), `corner flush with the deck it stands on (${r.pos})`);
+  r = align(b, [-2013, 1988, 0], [deck], [0, 0, 1], 60); check(eq(r.pos, [-2000, 2000, 0]) && !r.with.length, `nothing near: 50 uu grid (${r.pos})`);
+  const d30 = clampPiece({ ...deck, rot: 30 }), b30 = { ...b, rot: squareUp(100, 30) }, c = Math.cos(Math.PI / 6), s = Math.sin(Math.PI / 6); // beside a deck turned 30 degrees; b is turned a further 90
+  r = align(b30, [1000 + c * 715, s * 715, 0], [d30], [0, 0, 1], 60); check(b30.rot === 120 && eq(r.pos, [1000 + c * 700, s * 700, 0]), `lines up beside a turned deck (${r.pos})`);
+  r = align({ ...b, rot: 17 }, [380, 30, 0], [deck], [0, 0, 1], 60); check(!r.with.length, 'pieces at odd angles are left to the grid');
 }
 
 // ---- balls: a placed ball, a spawner fired by another zone, one on a timer, falling off, scoring ----

@@ -554,6 +554,12 @@ export class World {
     if (editing) this.setExtraBalls([]); // the editor draws them as objects you can grab
   }
 
+  /** Everything solid you can put things on: the map's pieces, plus the stadium when it's there. */
+  surfaces(skip: THREE.Object3D | null): THREE.Object3D[] {
+    const list: THREE.Object3D[] = this.map.nodes.filter((n) => n.type === 'piece' && n.obj !== skip).map((n) => n.obj);
+    return this.stadium.visible ? [...list, this.stadium] : list;
+  }
+
   /** See-through car that follows the best run. */
   setGhost(pose: { pos: number[]; quat: number[] } | null, hb: HitboxInfo, st: ResolvedStyle) {
     if (!pose) { if (this.ghost) this.ghost.root.visible = false; return; }
