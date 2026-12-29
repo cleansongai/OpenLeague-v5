@@ -1,15 +1,18 @@
 // What zones do. Pure logic over sim state (no DOM, no three.js), so it runs in Node tests and behaves the
 // same for everyone: all timing is in sim ticks.
 import type { CarState, SimState } from '../sim/openleague-sim.ts';
-import { inZone, type MapInfo, type Zone } from './pieces.ts';
+import { ballHome, ballSlots, inZone, type MapInfo, type Zone } from './pieces.ts';
 
 export interface CourseApi {
   setCar(c: CarState): void;
   setBall(pos: number[], vel: number[]): void;
+  /** Put extra ball i in play at pos with vel, or take it out (pos null). */
+  setExtra(i: number, pos: number[] | null, vel: number[]): void;
   message(text: string): void;
   goal(team: number): void;
   enter(zone: string, carId: number): void;
 }
+const NOWHERE: Zone = { kind: 'start', name: '', x: 0, y: 0, z: 100, rot: 90, w: 0, l: 0, h: 0 }; // open world without a Start
 const BOOST_RECHARGE = 4 * 120, REENTER = 30; // ticks
 
 export const fmtTime = (ticks: number) => {
@@ -30,6 +33,9 @@ export class Course {
   private inside = new Map<string, boolean>();
   private cool = new Map<string, number>();
   private last: Zone | null = null;
+  readonly slots: ReturnType<typeof ballSlots>;
+  private nextSlot = new Map<number, number>();
+  private timers: number[] = [];
   private zones: Zone[]; private map: MapInfo; private player: number;
   best: number | null;
   onBest: ((ticks: number, splits: number[]) => void) | null = null;
@@ -40,6 +46,7 @@ export class Course {
     this.starts = zones.filter((z) => z.kind === 'start');
     this.hasFinish = zones.some((z) => z.kind === 'finish');
     this.recharge = zones.map(() => 0);
+    this.slots = ballSlots(zones);
   }
 
   get timed() { return this.hasFinish; }
@@ -55,6 +62,7 @@ export class Course {
   restart(cur: SimState, api: CourseApi) {
     this.clock = null; this.done = false; this.passed = 0; this.splits = []; this.last = this.starts[0] ?? null;
     this.recharge.fill(0); this.inside.clear(); this.cool.clear();
+    this.resetBalls(api);
     if (!this.starts.length) return;
     cur.cars.forEach((c, i) => {
       const s = this.starts[i % this.starts.length], row = Math.floor(i / this.starts.length);
@@ -64,7 +72,7 @@ export class Course {
 
   /** Back to the last checkpoint (or the start). The clock keeps running. */
   respawn(car: CarState, api: CourseApi) {
-    const z = this.last ?? this.starts[0];
+    const z = this.last ?? this.starts[0] ?? (this.map.base === 'open' ? { ...NOWHERE } : null);
     if (!z) return false;
     api.setCar({ ...Course.carAt(car, z), boost: 100 });
     return true;
@@ -86,6 +94,9 @@ export class Course {
         this.inside.set(key, now);
         const cool = this.cool.get(key) ?? 0; if (cool > 0) this.cool.set(key, cool - 1);
         if (!now) continue;
+        if (!was) for (let k = 0; k < this.zones.length; k++) { // ball spawners listening to this zone (or to themselves)
+          const s = this.zones[k]; if (s.kind === 'ballspawn' && (s.target ? s.target === z.name : k === i)) this.spawn(k, api);
+        }
         if (z.kind === 'boost') { if (this.recharge[i] === 0 && car.boost < 100) { this.recharge[i] = BOOST_RECHARGE; api.setCar({ ...car, boost: Math.min(100, car.boost + z.power!) }); return; } continue; }
         if (was || cool > 0) continue;
         this.cool.set(key, REENTER);
@@ -111,16 +122,45 @@ export class Course {
     this.ball(cur, api);
   }
 
+  /** Placed balls go home, spawned ones leave. */
+  private resetBalls(api: CourseApi) {
+    this.nextSlot.clear(); this.timers = this.zones.map(() => 0);
+    this.slots.forEach((s, i) => { if (s.spawned) api.setExtra(i, null, []); else this.home(i, api); });
+  }
+  private home(i: number, api: CourseApi) { const z = this.zones[this.slots[i].zone]; api.setExtra(i, ballHome(z), [0, 0, z.hover ? 0 : -1]); }
+
+  /** Fire a spawner by zone index or name. Uses a free ball, or its oldest one. */
+  spawn(which: number | string, api: CourseApi) {
+    const zi = typeof which === 'number' ? which : this.zones.findIndex((z) => z.kind === 'ballspawn' && z.name === which), z = this.zones[zi];
+    if (z?.kind !== 'ballspawn') return false;
+    const mine = this.slots.map((s, i) => (s.zone === zi ? i : -1)).filter((i) => i >= 0); if (!mine.length) return false;
+    const n = this.nextSlot.get(zi) ?? 0; this.nextSlot.set(zi, n + 1);
+    const v = launchVel(z); if (Math.hypot(...v) < 1) v[2] = -1;
+    api.setExtra(mine[n % mine.length], ballHome(z), v);
+    return true;
+  }
+
   private ball(cur: SimState, api: CourseApi) {
-    if (!this.map.ball) return;
-    const [x, y, h] = cur.ball.pos;
+    this.zones.forEach((z, i) => { if (z.kind === 'ballspawn' && z.every! > 0 && this.timers[i]++ % Math.max(12, Math.round(z.every! * 120)) === 0) this.spawn(i, api); });
+    if (this.map.ball) this.oneBall(-1, cur.ball.pos, api);
+    cur.balls.forEach((b, i) => {
+      if (!b.active || !this.slots[i]) return;
+      if (b.body.pos[2] < this.map.killZ) { if (this.slots[i].spawned) api.setExtra(i, null, []); else this.home(i, api); return; }
+      if (this.map.base === 'arena' && Math.abs(b.body.pos[1]) > 5120 + this.zones[this.slots[i].zone].ball!.radius) { api.goal(b.body.pos[1] > 0 ? 0 : 1); return; } // the stadium's own goals
+      this.oneBall(i, b.body.pos, api);
+    });
+  }
+  /** Goals and launchers for one ball (-1 = the main ball). */
+  private oneBall(k: number, pos: number[], api: CourseApi) {
+    const [x, y, h] = pos;
     for (let i = 0; i < this.zones.length; i++) {
       const z = this.zones[i]; if (z.kind !== 'goal' && z.kind !== 'launch') continue;
-      const key = `${i}:ball`, now = inZone(z, x, y, h), was = this.inside.get(key) ?? false;
+      const key = `${i}:ball${k}`, now = inZone(z, x, y, h), was = this.inside.get(key) ?? false;
       this.inside.set(key, now);
       if (!now || was) continue;
       if (z.kind === 'goal') { api.goal(z.team!); return; }
-      api.setBall([...cur.ball.pos], launchVel(z)); return;
+      if (k < 0) api.setBall([...pos], launchVel(z)); else api.setExtra(k, [...pos], launchVel(z));
+      return;
     }
   }
 

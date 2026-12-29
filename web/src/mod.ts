@@ -91,11 +91,11 @@ export async function exportMod(c: Creative, author = 'player', assets: AssetAcc
   const files: Record<string, Uint8Array> = {};
   const provides: string[] = [];
   if (Object.keys(c.physics).length) { files['physics/main.json'] = strToU8(JSON.stringify(c.physics, null, 2)); provides.push('physics'); }
-  if (c.pieces.length || c.zones.length || c.map.base === 'open') {
+  if (c.pieces.length || c.zones.length || c.map.base === 'open' || !c.map.ball || c.map.ballAsset) {
     files['arenas/main/map.json'] = strToU8(JSON.stringify(c.map, null, 2));
     files['arenas/main/pieces.json'] = strToU8(JSON.stringify(c.pieces, null, 2));
     files['arenas/main/zones.json'] = strToU8(JSON.stringify(c.zones, null, 2));
-    const used = c.assets.filter((a) => c.pieces.some((p) => p.asset === a.id));
+    const used = c.assets.filter((a) => c.pieces.some((p) => p.asset === a.id) || c.zones.some((z) => z.ball?.asset === a.id) || c.map.ballAsset === a.id);
     if (used.length) files['arenas/main/assets.json'] = strToU8(JSON.stringify(used, null, 2));
     for (const a of used) {
       const b = assets.bytes(a.id); if (!b) throw new Error(`"${a.name}" isn't loaded, so the map can't be packed. Import that file again.`);
@@ -119,7 +119,7 @@ export async function exportMod(c: Creative, author = 'player', assets: AssetAcc
     if (official.has(hashes[path])) throw new Error(`${path} matches an official game asset and can't be shared`);
   }
   const manifest = { format: MOD_FORMAT, id: `${author}.${id}`, name: c.name || 'My mod', version: '1.0.0', author,
-    license: 'CC-BY-4.0', openleague: '>=0.6.0', provides, scriptOn: c.scriptOn, files: hashes };
+    license: 'CC-BY-4.0', openleague: '>=0.7.0', provides, scriptOn: c.scriptOn, files: hashes };
   files['manifest.json'] = strToU8(JSON.stringify(manifest, null, 2));
   return zipSync(files, { level: 6 });
 }

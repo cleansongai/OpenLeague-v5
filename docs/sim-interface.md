@@ -33,3 +33,9 @@ Every constant both backends support (gravity, boost acceleration, max speeds, j
 20,000 uu from the origin). `ol_add_mover` adds a piece whose pose is a pure function of the tick, so snapshots store
 only its definition and rollback stays exact. Wrap many edits in `ol_begin_edit` / `ol_end_edit` to rebuild once.
 RocketSim changes for this are in `patches/0006-moving-arena-pieces.patch`; stadium physics are unchanged (golden hash).
+
+## Extra balls
+`ol_add_ball` adds a ball with its own physics to a fixed pool (64 at most) while the map is being set up;
+`ol_set_extra_ball` switches one on or off. Balls that are off stay in the world, parked with contacts disabled, so the
+object order never changes and rollback stays exact. `ol_enable_ball(sim, 0)` takes the main ball out of play.
+A car touching two balls in the same tick gives the extra hit impulse to only one of them.

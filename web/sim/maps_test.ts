@@ -2,7 +2,7 @@
 // Skyline Run (so the built-in course is known to be completable).
 import { readFile } from 'node:fs/promises';
 import { OpenLeagueSim, Mode, type Arena, type CarState } from './openleague-sim.ts';
-import { pieceTriangles, orientedTriangles, isMoving, motionOf, motionPose, rotation, anglesOf, clampPiece, clampZone, PIECE_KINDS, DEFAULT_MAP, type Zone } from '../src/pieces.ts';
+import { pieceTriangles, orientedTriangles, isMoving, motionOf, motionPose, rotation, anglesOf, ballSlots, ballHome, clampPiece, clampZone, PIECE_KINDS, DEFAULT_MAP, type Zone } from '../src/pieces.ts';
 import { Course, fmtTime, type CourseApi } from '../src/course.ts';
 import { BUILT_IN_MAPS, type BuiltInMap } from '../src/maps.ts';
 import { exportMod, importMod } from '../src/mod.ts';
@@ -34,7 +34,7 @@ function build(m: BuiltInMap): Arena {
   });
   return a;
 }
-const apiFor = (a: Arena, log: string[]): CourseApi => ({ setCar: (c) => a.setCar(c), setBall: (pos, vel) => a.setBall({ ...a.getState().ball, pos: pos as never, vel: vel as never }), message: (t) => log.push(t), goal: (t) => log.push(`goal ${t}`), enter: (z) => log.push(`enter ${z}`) });
+const apiFor = (a: Arena, log: string[]): CourseApi => ({ setCar: (c) => a.setCar(c), setBall: (pos, vel) => a.setBall({ ...a.getState().ball, pos: pos as never, vel: vel as never }), setExtra: (i, pos, vel) => a.setExtraBall(i, !!pos, pos ? { pos: pos as never, vel: vel as never, angVel: [0, 0, 0], rot: [1, 0, 0, 0, 1, 0, 0, 0, 1] } : undefined), message: (t) => log.push(t), goal: (t) => log.push(`goal ${t}`), enter: (z) => log.push(`enter ${z}`) });
 
 // ---- a shape's surface is where the maths says, in every orientation ----
 {
@@ -54,6 +54,25 @@ const apiFor = (a: Arena, log: string[]): CourseApi => ({ setCar: (c) => a.setCa
   check(Math.abs(b.pos[0] - 3000) < 1 && Math.abs(b.vel[0] - 1200) < 2 && Math.abs(b.vel[1]) < 2, `teleport keeps speed and turns it to the exit's direction (${b.vel.map((v) => v.toFixed(0))})`);
   a.setCar(Course.carAt(car, zs[2])); c.tick(a.getState(), api); b = a.getState().cars[0].body;
   check(Math.abs(b.vel[2] - 2000) < 2, `launcher throws straight up (${b.vel[2].toFixed(0)} uu/s)`); a.destroy();
+}
+
+// ---- balls: a placed ball, a spawner fired by another zone, one on a timer, falling off, scoring ----
+{
+  const zs: Zone[] = [clampZone({ kind: 'ball', name: 'B', x: 1500, y: 1000, z: 0, ball: { bounce: 0.9, radius: 60 } as never }), clampZone({ kind: 'trigger', name: 'door', x: -2000, y: 0, z: 0 }),
+    clampZone({ kind: 'ballspawn', name: 'cannon', x: 0, y: 3000, z: 0, rot: 90, target: 'door', max: 2, power: 2500, angle: 10 }), clampZone({ kind: 'ballspawn', name: 'drip', x: 3000, y: -2000, z: 0, every: 2, max: 3, target: 'nothing' }),
+    clampZone({ kind: 'goal', name: 'net', x: 0, y: 4400, z: 0, rot: 90, w: 1800, l: 300, h: 900, team: 1 })];
+  const slots = ballSlots(zs), a = sim.createArena(), log: string[] = [];
+  a.edit(() => { for (const s of slots) { const b = zs[s.zone].ball!; a.addBall({ radius: b.radius, mass: b.mass, maxSpeed: b.maxSpeed, drag: b.drag, restitution: b.bounce, friction: b.friction, hitForceScale: b.hit, gravityScale: b.gravity }, false, { pos: ballHome(zs[s.zone]), vel: [0, 0, 0], angVel: [0, 0, 0], rot: [1, 0, 0, 0, 1, 0, 0, 0, 1] }); } });
+  a.enableBall(false);
+  const id = a.addCar(0, 0), c = new Course(zs, { ...DEFAULT_MAP, ball: false }, id), api = apiFor(a, log), run = (n: number) => { for (let i = 0; i < n; i++) { a.step(1); c.tick(a.getState(), api); } };
+  const act = () => a.getState().balls.map((b) => (b.active ? 1 : 0)).join('');
+  c.restart(a.getState(), api); check(slots.length === 6 && act() === '100000', `placed ball in play, spawners empty (${act()})`);
+  const car = a.getState().cars[0]; a.setCar(Course.carAt(car, clampZone({ kind: 'start', name: '', x: -3500, y: -3000, z: 0 }))); run(2);
+  check(act() === '100100', `timer spawner starts right away (${act()})`);
+  a.setCar(Course.carAt(car, zs[1])); run(1); check(act() === '110100', `driving into "door" fires the cannon (${act()})`);
+  run(200); check(log.includes('goal 1'), 'the cannon ball flies into the placed goal and scores'); run(500); check(act().slice(3) === '111', `timer keeps going up to its limit (${act()})`);
+  a.setExtraBall(0, true, { ...a.getState().balls[0].body, pos: [0, 0, -4000] }); run(1); const p = a.getState().balls[0].body.pos; check(Math.abs(p[0] - 1500) < 2 && p[2] > 50, `a placed ball that falls off comes home (${p.map((v) => v.toFixed(0))})`);
+  check(c.spawn('cannon', api) && !c.spawn('nope', api), 'scripts can fire a spawner by name'); a.destroy();
 }
 
 // ---- autopilot on Skyline Run ----

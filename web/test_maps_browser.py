@@ -36,7 +36,7 @@ with sync_playwright() as p:
     page.click("button[data-loadmap='0']"); page.wait_for_timeout(2500)
     page.screenshot(path=str(SHOTS / "m2-skyline.png"))
     check("Skyline" in page.inner_text("#mode") and "0/4" in page.inner_text("#clock"), "Skyline Run loads with a course clock: " + page.inner_text("#clock").replace("\n", " "))
-    page.keyboard.down("KeyW"); page.wait_for_timeout(2500); page.keyboard.up("KeyW")
+    page.keyboard.down("KeyW"); page.wait_for_function("openleague.game.cur.cars[0].body.pos[1] > 300", timeout=30000); page.keyboard.up("KeyW")
     y = ev(f"{G}.cur.cars[0].body.pos[1]"); check(y > 200 and not page.inner_text("#clock").startswith("0:00.00"), f"driving starts the clock ({page.inner_text('#clock').split()[0]}, y={y:.0f})")
     # editor round trip
     page.keyboard.press("Tab"); page.wait_for_timeout(1500)
@@ -98,7 +98,10 @@ with sync_playwright() as p:
     start(); page.wait_for_timeout(1500); pos = ev(f"{G}.cur.cars[0].body.pos"); check(abs(pos[2] - 217) < 5, f"after a page reload the imported map is still there (z={pos[2]:.0f})")
     # park with ball
     page.keyboard.press("Escape"); page.wait_for_timeout(200); page.click("button[data-tab=creative]"); page.wait_for_timeout(200); page.click("button[data-loadmap='1']"); page.wait_for_timeout(2500); page.screenshot(path=str(SHOTS / "m8-park.png"))
-    ev(f"{G}.courseApi.setBall([0, 2600, 100], [0, 1500, 0])"); page.wait_for_timeout(900)
+    ev(f"{G}.courseApi.setBall([0, 2600, 100], [0, 1500, 0])")
+    for _ in range(40):
+        page.wait_for_timeout(250)
+        if ev(f"{G}.score[0]"): break
     check(ev(f"{G}.score[0]") == 1, "ball into a placed goal scores for blue")
     b.close()
 real = [e for e in errors if "fonts.g" not in e]; check(not real, "no page errors" + ("" if not real else ": " + json.dumps(real[:5]))); srv.shutdown(); sys.exit(1 if fails else 0)

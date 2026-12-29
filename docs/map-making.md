@@ -23,11 +23,18 @@ Object names say what a thing is for:
 |---|---|
 | `UCX_anything`, `anything_col` | Collision only, invisible. If a file has any of these, only they collide. |
 | `anything_nocol`, `anything_ghost` | Visible, no collision |
-| `OL_start`, `OL_checkpoint_1`, `OL_finish`, `OL_boost`, `OL_launch`, `OL_teleport`, `OL_kill`, `OL_goal`, `OL_trigger_door` | Gameplay zone. A box mesh sets its size; its +X axis is the facing direction. |
+| `OL_start`, `OL_checkpoint_1`, `OL_finish`, `OL_boost`, `OL_launch`, `OL_teleport`, `OL_kill`, `OL_goal`, `OL_ball`, `OL_ballspawn`, `OL_trigger_door` | Gameplay zone. A box mesh sets its size; its +X axis is the facing direction. |
 
 ## Moving pieces
 "Make it move" sends a piece back and forth and/or spins it. Cars ride on moving pieces and get hit by them, and it
 all stays deterministic. At most 64 per map, 50,000 triangles each.
+
+## Balls
+**Ball** places a ball with its own radius, weight, bounce, grip, gravity, drag, hit power and top speed (start from a
+preset such as Beach ball or Bowling ball). **Ball spawner** drops or fires balls when a car drives into it, when a car
+enters a zone you pick, on a timer, or from Lua with `ol.spawn_ball(name)`. Up to 64 balls per map, counting each
+spawner's limit. Any ball can wear an uploaded 3D model; it's scaled to the ball's width and still rolls as a sphere.
+**Clear** (nothing selected) removes all balls, all objects, or everything. Ctrl+Z brings it back.
 
 ## Courses
 Add a Start, numbered Checkpoints and a Finish. The clock starts when the car moves, R returns to the last checkpoint,

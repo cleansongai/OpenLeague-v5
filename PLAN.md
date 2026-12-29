@@ -115,6 +115,7 @@ Goal: beat the UDK + Kismet + map-loader workflow for custom map makers.
 - [x] Zones: start, checkpoint, finish, boost, launcher, teleport, reset, goal, script trigger; course clock, splits, best-run ghost
 - [x] Skyline Run and Freestyle Park, made from the same parts; an autopilot finishes Skyline Run in tests (`web/sim/maps_test.ts`)
 - [x] Car materials: glass, lights, trim, shader decals, clean rims
+- [x] Extra balls with per-ball physics and models, ball spawners, clear buttons, shape tooltips (`sim/tests/balls.c`, `web/test_balls_browser.py`)
 - [ ] Online play with friends (the biggest gap)
 - [ ] Moving or removing the stadium's own boost pads; multi-select, prefabs, spline roads; curved path movers
 - [ ] Per-map leaderboards and thumbnails in the mod directory

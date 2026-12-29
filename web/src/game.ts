@@ -10,7 +10,7 @@ import { Menu, type Change } from './menu.ts';
 import { saveSettings, hitboxOf, BODIES, DEFAULT_SETTINGS, type Settings, type CarStyle } from './settings.ts';
 import { Hud } from './hud.ts';
 import { Bot, predictBall, type BallPath } from './bots.ts';
-import { pieceTriangles, orientedTriangles, isMoving, motionOf } from './pieces.ts';
+import { pieceTriangles, orientedTriangles, isMoving, motionOf, ballSlots, ballHome } from './pieces.ts';
 import { Course, fmtTime, type CourseApi } from './course.ts';
 import { assetTriangles, hydrate } from './assets.ts';
 import { Editor } from './editor.ts';
@@ -61,6 +61,7 @@ export class Game {
   // maps
   private course: Course | null = null;
   private editor: Editor;
+  private camBall = -1;
   private ghostRun: Ghost = [];
   private ghostBest: Ghost | null = null;
   private loadingAssets = false;
@@ -92,7 +93,8 @@ export class Game {
       (_team, id) => this.cars.get(id)?.hitbox ?? sim.hitbox(0),
       (team, id) => this.styleOf(team, id),
       (id) => this.cars.get(id)?.model ?? null);
-    this.world.setMap(this.settings.creative.pieces, this.settings.creative.zones, this.settings.creative.map);
+    this.world.setMap(this.settings.creative.pieces, this.settings.creative.zones, { ...this.settings.creative.map, ball: this.mapHasBall });
+    this.world.setExtraBalls(ballSlots(this.settings.creative.zones).map((q) => this.settings.creative.zones[q.zone].ball!));
     this.editor = new Editor(document.getElementById('editor')!, canvas, this.world, {
       creative: () => this.settings.creative, save: () => saveSettings(this.settings), toast: (t, ms) => this.hud.toast(t, ms),
       menu: () => this.menu.toggle(true), menuOpen: () => this.menu.open, play: (from) => this.leaveEditor(from),
@@ -133,11 +135,11 @@ export class Game {
   }
 
   private get openWorld() { return this.settings.creative.map.base === 'open'; }
-  private get mapHasBall() { return this.settings.creative.map.ball; }
+  private get mapHasBall() { return this.settings.creative.map.ball || this.settings.mode === 'match'; } // a match needs its ball
   private get needsPredictor() { return this.mapHasBall && (this.settings.prediction || this.settings.mode === 'match' || this.settings.bot); }
 
   /** The map as the sim sees it: still pieces merged into one mesh, moving ones as movers. */
-  private buildArena(): Arena {
+  private buildArena(extras = true): Arena {
     const c = this.settings.creative, solid = c.pieces.filter((p) => !p.ghost);
     const arena = this.sim.createArena({ ...this.physics(), mode: this.openWorld ? Mode.Void : Mode.Soccar });
     const still = solid.filter((p) => !isMoving(p)).map((p) => pieceTriangles(p, assetTriangles)), n = still.reduce((a, t) => a + t.length, 0);
@@ -149,7 +151,12 @@ export class Game {
         const MAX = 190_000 * 9; for (let i = 0; i < n; i += MAX) arena.addStaticMesh(all.subarray(i, i + MAX));
       }
       for (const p of solid.filter(isMoving)) { const t = orientedTriangles(p, assetTriangles); if (t.length) try { arena.addMover(t, motionOf(p)); } catch { skipped++; } }
+      if (extras) for (const s of ballSlots(c.zones)) {
+        const b = c.zones[s.zone].ball!;
+        arena.addBall({ radius: b.radius, mass: b.mass, maxSpeed: b.maxSpeed, drag: b.drag, restitution: b.bounce, friction: b.friction, hitForceScale: b.hit, gravityScale: b.gravity }, false, still0(ballHome(c.zones[s.zone])));
+      }
     });
+    arena.enableBall(this.mapHasBall);
     if (skipped) this.hud.toast(`${skipped} moving pieces were left out (64 at most, 50,000 triangles each)`, 4000);
     return arena;
   }
@@ -162,7 +169,7 @@ export class Game {
     this.arena = this.buildArena();
     // the predictor sees the same physics and pieces, so the prediction line bends off them correctly
     this.predictor.destroy();
-    this.predictor = this.needsPredictor ? this.buildArena() : this.sim.createArena();
+    this.predictor = this.needsPredictor ? this.buildArena(false) : this.sim.createArena();
 
     const custom = s.creative.car.enabled;
     const hb = this.playerHitbox();
@@ -181,9 +188,10 @@ export class Game {
       this.score = [0, 0];
       this.clock = s.matchMinutes * 60 * TICK_RATE;
       this.overtime = false; this.overtimeTicks = 0; this.finished = false;
-    } else if (s.bot && !this.openWorld) addBot(1, 0);
+    } else if (s.bot && !this.openWorld && this.mapHasBall) addBot(1, 0);
     this.world?.setBallRadius(this.arena.getConfig().ballRadius);
-    this.world?.setMap(s.creative.pieces, s.creative.zones, s.creative.map);
+    this.world?.setMap(s.creative.pieces, s.creative.zones, { ...s.creative.map, ball: this.mapHasBall });
+    this.world?.setExtraBalls(ballSlots(s.creative.zones).map((q) => s.creative.zones[q.zone].ball!));
     this.cam.walls = !this.openWorld;
     this.course = s.creative.zones.length || this.openWorld ? new Course(s.creative.zones, s.creative.map, this.playerId, this.loadBest()) : null;
     if (this.course) this.course.onBest = (t) => this.saveBest(t);
@@ -231,6 +239,7 @@ export class Game {
   private leaveEditor(from?: { pos: [number, number, number]; yaw: number }) {
     this.editor.close(); this.controls.suspended = false; this.canvas.focus();
     this.newArena();
+    if (this.openWorld && !this.settings.creative.pieces.some((p) => !p.ghost)) this.hud.toast('Nothing to drive on yet. Press Tab and add a Block, or switch World to Stadium.', 5000);
     if (!from) return;
     const me = this.cur.cars.find((c) => c.id === this.playerId); if (!me) return;
     this.arena.setCar({ ...Course.carAt(me, { kind: 'start', name: '', x: from.pos[0], y: from.pos[1], z: from.pos[2], rot: from.yaw, w: 0, l: 0, h: 0 }), onGround: false, boost: 100 });
@@ -241,6 +250,10 @@ export class Game {
   private readonly courseApi: CourseApi = {
     setCar: (c) => { this.arena.setCar(c); this.cur = this.arena.getState(); },
     setBall: (p, v) => { this.arena.setBall({ ...this.cur.ball, pos: p as [number, number, number], vel: v as [number, number, number] }); this.cur = this.arena.getState(); this.path = null; },
+    setExtra: (i, pos, vel) => {
+      this.arena.setExtraBall(i, !!pos, pos ? { ...still0(pos), vel: vel as [number, number, number] } : undefined);
+      this.cur = this.arena.getState();
+    },
     message: (t) => this.hud.toast(t, 2200),
     goal: (team) => this.scoreGoal(team),
     enter: (zone, id) => this.script?.enter(zone, id),
@@ -367,7 +380,7 @@ export class Game {
     if (a.reset && this.respawn()) return;
     if (a.reset || a.kickoff) { if (s.mode === 'match' && a.reset) { this.newArena(); this.hud.toast('New match'); } else { this.kickoff(); this.hud.toast(this.course?.timed ? 'Restart' : a.reset ? 'Reset' : 'Kickoff'); } }
     if (a.pop && s.mode === 'freeplay') this.popBall();
-    if (a.prediction) { s.prediction = !s.prediction; saveSettings(s); if (s.prediction && this.mapHasBall) { this.predictor.destroy(); this.predictor = this.buildArena(); this.path = null; } if (!s.prediction) this.world.setPrediction(null); this.hud.toast(`Ball prediction ${s.prediction ? 'on' : 'off'}`); }
+    if (a.prediction) { s.prediction = !s.prediction; saveSettings(s); if (s.prediction && this.mapHasBall) { this.predictor.destroy(); this.predictor = this.buildArena(false); this.path = null; } if (!s.prediction) this.world.setPrediction(null); this.hud.toast(`Ball prediction ${s.prediction ? 'on' : 'off'}`); }
     if (a.bot && s.mode === 'freeplay') { s.bot = !s.bot; saveSettings(s); this.newArena(); this.hud.toast(s.bot ? 'Bot opponent on' : 'Bot opponent off'); }
     if (a.unlimited && s.mode === 'freeplay') { s.unlimitedBoost = !s.unlimitedBoost; saveSettings(s); this.newArena(); this.hud.toast(`Unlimited boost ${s.unlimitedBoost ? 'on' : 'off'}`); }
     if (a.pause) this.togglePause();
@@ -504,6 +517,7 @@ export class Game {
         setBoost: (id, amount) => { const car = this.cur.cars.find((x) => x.id === id); if (car) { this.arena.setCar({ ...car, boost: amount }); this.cur = this.arena.getState(); } },
         setCar: (id, v) => { const c = this.cur.cars.find((x) => x.id === id); if (c) this.courseApi.setCar({ ...c, onGround: false, body: { ...c.body, pos: [v[0], v[1], v[2]], vel: [v[3], v[4], v[5]] } }); },
         respawn: (id) => { const c = this.cur.cars.find((x) => x.id === id); if (c) this.course?.respawn(c, this.courseApi); },
+        spawnBall: (name) => { if (!this.course?.spawn(name, this.courseApi)) this.hud.toast(`No ball spawner called "${name}"`); },
         message: (t) => this.hud.toast(t, 2200),
         addScore: (team, n) => { this.score[team] = Math.max(0, this.score[team] + n); },
         reset: () => { this.goalResetAt = this.time; },
@@ -530,6 +544,7 @@ export class Game {
   private popBall() {
     const car = this.cur.cars.find((c) => c.id === this.playerId);
     if (!car) return;
+    if (!this.mapHasBall) { this.hud.toast('This map has no main ball'); return; }
     const [x, y] = car.body.pos, f = car.body.rot;
     const ball = { ...this.cur.ball, pos: [x + f[0] * 900, y + f[1] * 900, 300] as [number, number, number],
       vel: [-f[0] * 350, -f[1] * 350, 1250] as [number, number, number], angVel: [0, 0, 0] as [number, number, number] };
@@ -562,7 +577,11 @@ export class Game {
       const car = toThree(pc.body.pos[0] + (b.pos[0] - pc.body.pos[0]) * t, pc.body.pos[1] + (b.pos[1] - pc.body.pos[1]) * t, pc.body.pos[2] + (b.pos[2] - pc.body.pos[2]) * t);
       const c = this.course, next = c?.timed && !c.done ? c.checkpoints[c.passed] ?? this.settings.creative.zones.find((z) => z.kind === 'finish') ?? null : null;
       // Ball cam needs something to look at: on maps without a ball it follows the next gate
-      const aim = this.mapHasBall || !next ? null : toThree(next.x, next.y, next.z + 150);
+      // ...or, off the clock, the nearest of the map's own balls
+      let near: number[] | null = null, best = Infinity;
+      if (!this.mapHasBall && !next) for (const e of this.cur.balls) if (e.active) { const d = Math.hypot(e.body.pos[0] - b.pos[0], e.body.pos[1] - b.pos[1], e.body.pos[2] - b.pos[2]) * (e === this.cur.balls[this.camBall] ? 0.6 : 1); if (d < best) { best = d; near = e.body.pos; } }
+      if (near) this.camBall = this.cur.balls.findIndex((e) => e.body.pos === near); // stick with one unless another is clearly closer
+      const aim = this.mapHasBall ? null : next ? toThree(next.x, next.y, next.z + 150) : near ? toThree(near[0], near[1], near[2]) : null;
       const ball = aim ?? toThree(...this.cur.ball.pos);
       const hasTarget = this.mapHasBall || !!aim, wanted = this.cam.ballCam; if (!hasTarget) this.cam.ballCam = false;
       this.cam.update(dt, car, toThree(b.rot[0], b.rot[1], b.rot[2]), toThree(...b.vel), ball);
@@ -572,7 +591,7 @@ export class Game {
       const unlimited = (this.arena.getConfig().boostUsedPerSecond ?? 1) === 0;
       this.hud.update({
         boost: me.boost, speed: Math.hypot(...b.vel), supersonic: me.isSupersonic, unlimited,
-        showScore: this.mapHasBall, score: this.score, paused: this.paused,
+        showScore: this.mapHasBall || this.settings.creative.zones.some((z) => z.kind === 'goal'), score: this.score, paused: this.paused,
         timeline: this.paused ? { pos: this.scrubTick - this.startTick, len: this.frames.length } : null,
         ballCam: this.cam.ballCam, gamepad: this.controls.gamepadName,
         clock: c?.timed ? `${fmtTime(c.clock ?? 0)}${c.checkpoints.length ? `   ${c.passed}/${c.checkpoints.length}` : ''}${c.best !== null ? `   best ${fmtTime(c.best)}` : ''}` : s.mode === 'match' ? (this.overtime ? `+${fmt(this.overtimeTicks)}` : fmt(this.clock)) : '',
@@ -583,6 +602,8 @@ export class Game {
     this.world.render(this.cam.cam);
   }
 }
+
+const still0 = (pos: number[]): Body => ({ pos: [pos[0], pos[1], pos[2]], vel: [0, 0, 0], angVel: [0, 0, 0], rot: [1, 0, 0, 0, 1, 0, 0, 0, 1] });
 
 function ghostPose(c: { body: { pos: number[]; rot: number[] } }) {
   const p = toThree(c.body.pos[0], c.body.pos[1], c.body.pos[2]), q = bodyQuat(c.body as Body, new Quaternion());

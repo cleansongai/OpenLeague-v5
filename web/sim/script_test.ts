@@ -9,7 +9,7 @@ function fakeApi(log: string[]): ScriptApi & { ballV: number[]; score: number[] 
   const o = { ballV: [0, 0, 93, 0, 0, 0], score: [0, 0], t: 0,
     ball() { return o.ballV; }, cars() { return [{ id: 1, team: 0, pos: [0, -2000, 17], vel: [0, 0, 0], boost: 33, onGround: true }]; },
     setBall(v: number[]) { o.ballV = v; log.push(`set_ball ${v.join(',')}`); }, setBoost(id: number, a: number) { log.push(`boost ${id} ${a}`); },
-    message(m: string) { log.push(`msg ${m}`); }, addScore(t: number, n: number) { o.score[t] += n; }, reset() { log.push('reset'); }, tick() { return o.t; } };
+    message(m: string) { log.push(`msg ${m}`); }, addScore(t: number, n: number) { o.score[t] += n; }, reset() { log.push('reset'); }, setCar() {}, respawn() {}, spawnBall(n: string) { log.push(`spawn ${n}`); }, tick() { return o.t; } };
   return o;
 }
 

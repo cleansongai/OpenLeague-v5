@@ -179,7 +179,7 @@ export class Menu {
         <label class="toggle"><input type="checkbox" id="script-on" data-scripton ${cr.scriptOn ? 'checked' : ''}><span>Run this script</span></label>
         <p class="hint">API: <code>ol.ball()</code>, <code>ol.cars()</code>, <code>ol.set_ball(x,y,z,vx,vy,vz)</code>, <code>ol.set_boost(id, n)</code>,
         <code>ol.message(text)</code>, <code>ol.add_score(team, n)</code>, <code>ol.reset()</code>, <code>ol.tick()</code>,
-        <code>ol.set_car(id, x,y,z, vx,vy,vz)</code>, <code>ol.respawn(id)</code>. <code>on_enter(zone, car_id)</code> runs when a car enters a trigger or gate. Scripts run sandboxed
+        <code>ol.set_car(id, x,y,z, vx,vy,vz)</code>, <code>ol.respawn(id)</code>, <code>ol.spawn_ball(name)</code>. <code>on_enter(zone, car_id)</code> runs when a car enters a trigger or gate. Scripts run sandboxed
         (no files, network or OS access) with a time budget each tick. Rewind is off while a script runs.</p>`;
     }
     // mod file

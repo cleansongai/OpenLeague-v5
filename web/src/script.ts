@@ -13,6 +13,7 @@
 //   ol.cars() -> {{id,team,x,y,z,vx,vy,vz,boost,on_ground}, ...}
 //   ol.set_boost(car_id, amount)        ol.message(text)
 //   ol.set_car(car_id, x,y,z, vx,vy,vz)  ol.respawn(car_id)  -- back to the last checkpoint
+//   ol.spawn_ball(name)  -- fire a ball spawner
 //   ol.add_score(team, n)               ol.reset()      ol.tick() -> number
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -23,6 +24,7 @@ export interface ScriptApi {
   setBoost(id: number, amount: number): void;
   setCar(id: number, v: number[]): void;
   respawn(id: number): void;
+  spawnBall(name: string): void;
   message(text: string): void;
   addScore(team: number, n: number): void;
   reset(): void;
@@ -181,6 +183,7 @@ export class ModeScript {
     this.fn('set_ball', (Ls) => { api.setBall([1, 2, 3, 4, 5, 6].map((i) => (lua.lua_isnoneornil(Ls, i) ? 0 : num(Ls, i)))); return 0; });
     this.fn('set_car', (Ls) => { api.setCar(num(Ls, 1), [2, 3, 4, 5, 6, 7].map((i) => (lua.lua_isnoneornil(Ls, i) ? 0 : num(Ls, i)))); return 0; });
     this.fn('respawn', (Ls) => { api.respawn(num(Ls, 1)); return 0; });
+    this.fn('spawn_ball', (Ls) => { api.spawnBall(this.str(Ls, 1).slice(0, 40)); return 0; });
     this.fn('set_boost', (Ls) => { api.setBoost(num(Ls, 1), Math.max(0, Math.min(100, num(Ls, 2)))); return 0; });
     this.fn('message', (Ls) => { api.message(this.str(Ls, 1).slice(0, 200)); return 0; });
     this.fn('add_score', (Ls) => { api.addScore(num(Ls, 1) === 1 ? 1 : 0, Math.max(-10, Math.min(10, Math.trunc(num(Ls, 2))))); return 0; });

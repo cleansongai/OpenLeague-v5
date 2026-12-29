@@ -4,6 +4,8 @@ import type { MapInfo, Piece, Zone } from './pieces.ts';
 import type { HitboxInfo, PadInfo, SimState, Body } from '../sim/openleague-sim.ts';
 import { toThree } from './camera.ts';
 import { MapView } from './mapview.ts';
+import { ballObject, disposeBall, type BallLook } from './ballview.ts';
+import { assetObject } from './assets.ts';
 import { SHADES, ACCENTS, RIMS, FLAMES, BODIES, type BodyId, type CarStyle } from './settings.ts';
 
 // ---------- modelled cars (web/assets/cars, converted from the source STLs in assets/source/cars) ----------
@@ -157,7 +159,7 @@ function makeFloor(): THREE.Mesh {
       g.fillRect(px(-ARENA.goalW), py(s < 0 ? -ARENA.goalBack : ARENA.y), px(ARENA.goalW) - px(-ARENA.goalW), py(ARENA.goalBack - ARENA.y) - py(0));
     }
     g.font = 'bold 64px system-ui, sans-serif'; g.textAlign = 'center'; g.fillStyle = 'rgba(255,255,255,0.18)';
-    g.fillText('OPENLEAGUE', px(0), py(-2400)); g.save(); g.translate(px(0), py(2400)); g.rotate(Math.PI); g.fillText('OPENLEAGUE', 0, 0); g.restore();
+    g.fillText('OPENLEAGUE', px(0), py(2400)); g.save(); g.translate(px(0), py(-2400)); g.rotate(Math.PI); g.fillText('OPENLEAGUE', 0, 0); g.restore(); // each half reads the right way up from its own goal
   });
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(8192, 12000), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.92 }));
   floor.rotation.x = -Math.PI / 2; // plane +v -> three -z (= sim -y), matches canvas top = blue
@@ -426,24 +428,11 @@ export class CarModel {
 }
 
 // ---------- ball ----------
-function makeBall(radius: number): { mesh: THREE.Mesh; shadow: THREE.Mesh } {
-  const tex = canvasTexture(1024, 512, (g) => {
-    g.fillStyle = '#e9edf2'; g.fillRect(0, 0, 1024, 512);
-    g.strokeStyle = '#5b6673'; g.lineWidth = 5;
-    // panel seams: hexagon tiling, readable spin at any speed
-    const r = 52, h = r * Math.sqrt(3);
-    for (let row = -1; row < 512 / h + 1; row++) for (let col = -1; col < 1024 / (r * 1.5) + 1; col++) {
-      const cx = col * r * 1.5, cy = row * h + (col % 2 ? h / 2 : 0);
-      g.beginPath(); for (let i = 0; i < 6; i++) { const a = Math.PI / 3 * i; g[i ? 'lineTo' : 'moveTo'](cx + r * Math.cos(a), cy + r * Math.sin(a)); } g.closePath(); g.stroke();
-      if ((row * 7 + col * 3) % 5 === 0) { g.fillStyle = '#c9d2dc'; g.fill(); }
-    }
-    g.fillStyle = '#2f7cf6'; g.fillRect(0, 248, 1024, 8);
-  });
-  const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 48, 32), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.45, metalness: 0.05 }));
-  mesh.castShadow = true;
-  const shadow = new THREE.Mesh(new THREE.CircleGeometry(radius * 1.05, 32), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.45, depthWrite: false }));
+interface BallView { mesh: THREE.Group; shadow: THREE.Mesh; spin: THREE.Quaternion; look: string; }
+function makeBall(b: BallLook): BallView {
+  const shadow = new THREE.Mesh(new THREE.CircleGeometry(b.radius * 1.05, 32), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.45, depthWrite: false }));
   shadow.rotation.x = -Math.PI / 2;
-  return { mesh, shadow };
+  return { mesh: ballObject(b), shadow, spin: new THREE.Quaternion(), look: JSON.stringify([b, !!b.asset && !!assetObject(b.asset)]) };
 }
 
 // ---------- boost pads ----------
@@ -481,10 +470,11 @@ export class World {
   readonly scene = new THREE.Scene();
   readonly renderer: THREE.WebGLRenderer;
   private cars = new Map<number, CarModel>();
-  private ball: { mesh: THREE.Mesh; shadow: THREE.Mesh };
+  private ball: BallView;
+  private extra: BallView[] = [];
+  private ballAsset: string | undefined;
   private pads: Pads;
   private predLine: THREE.Line;
-  private ballSpin = new THREE.Quaternion();
   private hitboxes: (team: number, id: number) => HitboxInfo;
   private styles: (team: number, id: number) => ResolvedStyle;
   private styleKeys = new Map<number, string>();
@@ -517,7 +507,7 @@ export class World {
     applyEnvironment(this.renderer, s, 0.45);
     this.stadium = makeArena(arenaTris); s.add(this.stadium);
     this.pads = new Pads(pads); s.add(this.pads.group);
-    this.ball = makeBall(ballRadius); s.add(this.ball.mesh); s.add(this.ball.shadow);
+    this.ball = makeBall({ radius: ballRadius }); s.add(this.ball.mesh); s.add(this.ball.shadow);
     this.predLine = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineDashedMaterial({ color: 0xffffff, dashSize: 60, gapSize: 40, transparent: true, opacity: 0.7 }));
     this.predLine.frustumCulled = false;
     s.add(this.predLine);
@@ -535,19 +525,33 @@ export class World {
     if (next !== this.scale) { this.scale = next; this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2) * next); }
   }
 
-  setBallRadius(r: number) {
-    if (Math.abs(r - this.ballRadius) < 1e-3) return;
-    this.ballRadius = r;
-    this.scene.remove(this.ball.mesh, this.ball.shadow);
-    this.ball = makeBall(r);
-    this.scene.add(this.ball.mesh, this.ball.shadow);
+  setBallRadius(r: number) { this.ballRadius = r; this.refreshBall(); }
+  private refreshBall() {
+    const next = { radius: this.ballRadius, asset: this.ballAsset }; if (this.ball.look === JSON.stringify([next, !!next.asset && !!assetObject(next.asset)])) return;
+    this.dropBall(this.ball); this.ball = makeBall(next); this.ball.mesh.visible = this.showBall; this.scene.add(this.ball.mesh, this.ball.shadow);
+  }
+  private dropBall(b: BallView) { this.scene.remove(b.mesh, b.shadow); disposeBall(b.mesh); b.shadow.geometry.dispose(); (b.shadow.material as THREE.Material).dispose(); }
+  /** Looks of the map's extra balls, in the sim's order. */
+  setExtraBalls(looks: BallLook[]) {
+    this.extra.forEach((b) => this.dropBall(b));
+    this.extra = looks.map((l) => { const b = makeBall(l); b.mesh.visible = b.shadow.visible = false; this.scene.add(b.mesh, b.shadow); return b; });
+  }
+  private drawBall(b: BallView, prev: Body, cur: Body, alpha: number, dt: number, flat: boolean) {
+    const p = lerpPos(prev, cur, alpha), w = toThree(cur.angVel[0], cur.angVel[1], cur.angVel[2]), speed = w.length();
+    b.mesh.position.copy(p);
+    if (speed > 1e-4) { q.setFromAxisAngle(w.normalize(), -speed * dt); b.spin.premultiply(q); }
+    b.mesh.quaternion.copy(b.spin); b.shadow.visible = flat;
+    const k = Math.max(0.2, 1 - p.y / 1800);
+    b.shadow.position.set(p.x, 1, p.z); b.shadow.scale.setScalar(k); (b.shadow.material as THREE.MeshBasicMaterial).opacity = 0.45 * k;
   }
 
   /** Swap in a map (stadium or open world, pieces and zones). `editing` draws zones as editable boxes. */
   setMap(pieces: Piece[], zones: Zone[], map: MapInfo, editing = false) {
     this.map.set(pieces, zones, map, editing);
     this.stadium.visible = this.pads.group.visible = map.base === 'arena';
-    this.ball.mesh.visible = this.showBall = map.ball;
+    this.showBall = map.ball; this.ballAsset = map.ballAsset; this.refreshBall();
+    this.ball.mesh.visible = map.ball; this.ball.shadow.visible = false;
+    if (editing) this.setExtraBalls([]); // the editor draws them as objects you can grab
   }
 
   /** See-through car that follows the best run. */
@@ -587,17 +591,12 @@ export class World {
   /** Draw an interpolated frame between two sim states (alpha 0..1). */
   draw(prev: SimState, cur: SimState, alpha: number, boosting: Map<number, boolean>, dt: number, t: number) {
     const flat = !this.map.shadows; // blob shadows only make sense on the flat stadium floor
-    this.ball.shadow.visible = flat && this.showBall;
-    // Ball
-    const bp = lerpPos(prev.ball, cur.ball, alpha);
-    this.ball.mesh.position.copy(bp);
-    const w = toThree(cur.ball.angVel[0], cur.ball.angVel[1], cur.ball.angVel[2]);
-    const speed = w.length();
-    if (speed > 1e-4) { q.setFromAxisAngle(w.normalize(), -speed * dt); this.ballSpin.premultiply(q); }
-    this.ball.mesh.quaternion.copy(this.ballSpin);
-    const bk = Math.max(0.2, 1 - bp.y / 1800);
-    this.ball.shadow.position.set(bp.x, 1, bp.z); this.ball.shadow.scale.setScalar(bk);
-    (this.ball.shadow.material as THREE.MeshBasicMaterial).opacity = 0.45 * bk;
+    this.ball.mesh.visible = this.showBall;
+    if (this.showBall) this.drawBall(this.ball, prev.ball, cur.ball, alpha, dt, flat); else this.ball.shadow.visible = false;
+    this.extra.forEach((b, i) => {
+      const c = cur.balls[i], on = !!c?.active; b.mesh.visible = on; b.shadow.visible = false;
+      if (on) this.drawBall(b, prev.balls[i]?.active ? prev.balls[i].body : c.body, c.body, alpha, dt, flat);
+    });
 
     // Cars (create/remove models as cars come and go)
     const seen = new Set<number>();

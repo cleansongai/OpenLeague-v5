@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { toThree } from './camera.ts';
 import { assetObject } from './assets.ts';
 import { localTriangles, rotation, anglesOf, isMoving, motionOf, motionPose, zoneStyle, type MapInfo, type Piece, type Zone } from './pieces.ts';
+import { ballObject } from './ballview.ts';
 import type { Motion } from '../sim/openleague-sim.ts';
 
 export interface MapNode { obj: THREE.Group; type: 'piece' | 'zone'; index: number; }
@@ -48,12 +49,20 @@ function zoneObject(z: Zone, editing: boolean): THREE.Group {
   // zone frame -> three: along = +x, up = +y, across = +z
   const box = new THREE.BoxGeometry(z.l, z.h, z.w), edges = new THREE.LineSegments(new THREE.EdgesGeometry(box), new THREE.LineBasicMaterial({ color: c }));
   edges.position.y = z.h / 2;
+  if (z.kind === 'ball') {
+    if (editing) { const b = ballObject(z.ball!); b.position.y = z.ball!.radius; g.add(b); }
+    return g; // while playing, the ball itself is drawn
+  }
+  if (z.kind === 'ballspawn') {
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(z.l, 6, z.w), new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.4, transparent: true, opacity: editing || !z.target ? 1 : 0.35 })); pad.position.y = 4; g.add(pad);
+    if (editing) { const b = ballObject(z.ball!); b.position.y = z.h + z.ball!.radius; g.add(b); if (z.power) arrow(g, z, c); }
+  }
   if (editing) {
     const m = new THREE.Mesh(box, glass(0.16)); m.position.y = z.h / 2; g.add(m, edges);
-    if (!['boost', 'kill', 'trigger', 'goal'].includes(z.kind)) arrow(g, z, c);
+    if (!['boost', 'kill', 'trigger', 'goal', 'ballspawn'].includes(z.kind)) arrow(g, z, c);
     return g;
   }
-  if (z.kind === 'start' || z.kind === 'trigger') return g;
+  if (z.kind === 'start' || z.kind === 'trigger' || z.kind === 'ballspawn') return g;
   if (z.kind === 'kill') { const m = new THREE.Mesh(box, glass(0.12)); m.position.y = z.h / 2; g.add(m); return g; }
   if (z.kind === 'boost') {
     const r = Math.min(z.w, z.l) * 0.28, orb = new THREE.Mesh(new THREE.SphereGeometry(r, 20, 14), new THREE.MeshStandardMaterial({ color: 0xffd27a, emissive: 0xff8a00, emissiveIntensity: 1.1, transparent: true, opacity: 0.9 }));
@@ -71,8 +80,8 @@ function zoneObject(z: Zone, editing: boolean): THREE.Group {
   return g;
 }
 function arrow(g: THREE.Group, z: Zone, color: THREE.Color) {
-  const a = z.kind === 'launch' ? (z.angle! * Math.PI) / 180 : 0, len = z.kind === 'launch' ? 150 + z.power! * 0.15 : Math.max(120, Math.min(z.l, 400));
-  const h = new THREE.ArrowHelper(new THREE.Vector3(Math.cos(a), Math.sin(a), 0), new THREE.Vector3(0, 14, 0), len, color, 70, 50); g.add(h);
+  const shoots = z.kind === 'launch' || z.kind === 'ballspawn', a = shoots ? (z.angle! * Math.PI) / 180 : 0, len = shoots ? 150 + z.power! * 0.15 : Math.max(120, Math.min(z.l, 400));
+  const h = new THREE.ArrowHelper(new THREE.Vector3(Math.cos(a), Math.sin(a), 0), new THREE.Vector3(0, z.kind === 'ballspawn' ? z.h + z.ball!.radius : 14, 0), len, color, 70, 50); g.add(h);
 }
 
 const SKIES = {
@@ -123,7 +132,7 @@ export class MapView {
       this.add(node, 'piece', index);
       if (isMoving(p)) this.movers.push({ node, p, m: motionOf(p), q: node.quaternion.clone() });
     });
-    zones.forEach((z, index) => { const node = zoneObject(z, editing); toThree(z.x, z.y, z.z, node.position); node.rotation.y = (-z.rot * Math.PI) / 180; node.traverse((n) => { n.userData.own = true; }); this.add(node, 'zone', index); });
+    zones.forEach((z, index) => { const node = zoneObject(z, editing); toThree(z.x, z.y, z.z, node.position); node.rotation.y = (-z.rot * Math.PI) / 180; node.traverse((n) => { if (!(n as THREE.Mesh).isMesh || !z.ball?.asset || n.parent === node) n.userData.own = true; }); this.add(node, 'zone', index); });
     this.group.updateMatrixWorld(true);
   }
   private add(obj: THREE.Group, type: 'piece' | 'zone', index: number) { obj.userData.node = { type, index }; this.nodes.push({ obj, type, index }); this.group.add(obj); }

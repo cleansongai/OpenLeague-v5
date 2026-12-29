@@ -1,0 +1,23 @@
+--- a/src/Sim/Arena/Arena.cpp
++++ b/src/Sim/Arena/Arena.cpp
+@@ -326,7 +326,7 @@
+ 	using namespace RLConst;
+ 
+ 	Vec relBallPos = (ballIsBodyA ? manifoldPoint.m_localPointA : manifoldPoint.m_localPointB) * BT_TO_UU;
+-	ball->_OnHit(car, relBallPos, manifoldPoint.m_combinedFriction, manifoldPoint.m_combinedRestitution, gameMode, _mutatorConfig, tickCount);
++	ball->_OnHit(car, relBallPos, manifoldPoint.m_combinedFriction, manifoldPoint.m_combinedRestitution, gameMode, ball->_ownConfig ? *ball->_ownConfig : _mutatorConfig, tickCount);
+ }
+ 
+ void Arena::_BtCallback_OnCarCarCollision(Car* car1, Car* car2, btManifoldPoint& manifoldPoint) {
+--- a/src/Sim/Ball/Ball.h
++++ b/src/Sim/Ball/Ball.h
+@@ -71,6 +71,9 @@
+ 	btRigidBody _rigidBody;
+ 	btCollisionShape* _collisionShape;
+ 
++	// OpenLeague: extra balls carry their own physics; null = use the arena's config
++	const MutatorConfig* _ownConfig = nullptr;
++
+ 	// For construction by Arena
+ 	static Ball* _AllocBall() { return new Ball(); }
+ 

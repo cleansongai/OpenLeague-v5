@@ -144,6 +144,9 @@ body[data-goal=orange] #hud{box-shadow:inset 0 0 120px rgba(255,138,28,.7)}
 .ed-side .chips b{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
 .ed-side label:not(.filebtn){display:grid;gap:3px;font-size:12px;color:var(--dim)}.ed-side input,.ed-side select{width:100%}.ed-side input[type=color]{padding:3px}
 .grid2,.grid3{display:grid;gap:7px;grid-template-columns:repeat(2,minmax(0,1fr));align-items:end}.grid3{grid-template-columns:repeat(3,minmax(0,1fr))}.grid3 input{padding:6px 5px!important}
+#editor button.danger{border-color:rgba(248,113,113,.7);color:#fecaca}#editor button.danger:hover{background:rgba(248,113,113,.25)}
+#ed-tip{position:fixed;z-index:30;width:240px;background:#0b1322;border:1px solid rgba(255,255,255,.18);border-radius:12px;padding:12px;pointer-events:none;color:var(--ink);font:14px/1.45 Inter,sans-serif;display:grid;gap:4px;box-shadow:0 8px 30px rgba(0,0,0,.45)}
+#ed-tip p{margin:0;color:var(--ink)}#ed-tip small{color:var(--dim);font-size:12.5px}#ed-tip b{font-size:16px}#ed-tip svg{width:100%;height:auto;background:rgba(255,255,255,.05);border-radius:8px}
 #editor .tick{display:flex;align-items:center;gap:8px;min-height:34px}#editor .tick input{width:18px;height:18px;min-height:0;accent-color:var(--orange)}
 #editor .filebtn{justify-content:center;background:rgba(255,138,28,.22);color:var(--ink)}
 @media(max-width:820px){.ed-side{width:170px;top:120px;max-height:calc(100vh - 130px)}}

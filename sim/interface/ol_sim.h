@@ -24,6 +24,7 @@ extern "C" {
 #define OL_MAX_PADS    64
 #define OL_MAX_EVENTS  64
 #define OL_MAX_MOVERS  64
+#define OL_MAX_BALLS   64
 
 #ifdef __wasm__
 #define OL_EXPORT(name) __attribute__((export_name(#name)))
@@ -129,6 +130,12 @@ typedef struct {
     int32_t spin_period;
 } ol_motion;
 
+/* Physics of an extra ball. gravity_scale multiplies the arena's gravity; the rest mirror ol_config's ball_* fields. */
+typedef struct {
+    float radius, mass, max_speed, drag, restitution, friction, hit_force_scale, gravity_scale;
+} ol_ball_config;
+typedef struct { uint32_t active; ol_body body; } ol_ball_state;
+
 /* One-time global init. Loads OpenLeague's own arena collision (no game files). 0 = ok. */
 OL_EXPORT(ol_init)            int         ol_init(void);
 OL_EXPORT(ol_backend_name)    const char* ol_backend_name(void);
@@ -171,6 +178,14 @@ OL_EXPORT(ol_add_static_mesh) int         ol_add_static_mesh(ol_sim* sim, const 
 OL_EXPORT(ol_clear_static_meshes) int     ol_clear_static_meshes(ol_sim* sim);
 /* Moving piece: triangles are relative to motion.origin. Cars ride it, and it pushes cars and the ball. */
 OL_EXPORT(ol_add_mover)       int         ol_add_mover(ol_sim* sim, const float* tris, uint32_t tri_count, const ol_motion* motion);
+/* Extra balls, on top of the main one. They are a fixed pool: add them while setting up the map, then switch
+ * them on and off with ol_set_extra_ball. An inactive ball is parked out of the way and touches nothing.
+ * Radius 10..500 uu, mass 0.1..10000. Returns the ball's index (from 0) or a negative error. */
+OL_EXPORT(ol_add_ball)        int32_t     ol_add_ball(ol_sim* sim, const ol_ball_config* cfg, const ol_ball_state* start);
+OL_EXPORT(ol_set_extra_ball)  int         ol_set_extra_ball(ol_sim* sim, uint32_t index, const ol_ball_state* state);
+OL_EXPORT(ol_get_balls)       uint32_t    ol_get_balls(ol_sim* sim, ol_ball_state* out, uint32_t cap);
+/* 0 takes the main ball out of play (it stays out through kickoffs); 1 brings it back at the next kickoff. */
+OL_EXPORT(ol_enable_ball)     void        ol_enable_ball(ol_sim* sim, int enabled);
 /* Wrap several creative edits: the arena is rebuilt once, at ol_end_edit. Don't step or read state between. */
 OL_EXPORT(ol_begin_edit)      void        ol_begin_edit(ol_sim* sim);
 OL_EXPORT(ol_end_edit)        int         ol_end_edit(ol_sim* sim);

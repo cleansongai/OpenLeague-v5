@@ -37,6 +37,8 @@ export interface SimState {
   cars: CarState[];
   padActive: boolean[];
   padCooldown: number[];
+  /** Extra balls, in the order they were added. Empty on ordinary maps. */
+  balls: { active: boolean; body: Body }[];
 }
 
 export interface HitboxInfo {
@@ -100,6 +102,10 @@ interface Exports {
   ol_add_static_mesh(sim: number, tris: number, count: number): number;
   ol_clear_static_meshes(sim: number): number;
   ol_add_mover(sim: number, tris: number, n: number, motion: number): number;
+  ol_add_ball(sim: number, cfg: number, start: number): number;
+  ol_set_extra_ball(sim: number, i: number, state: number): number;
+  ol_get_balls(sim: number, out: number, cap: number): number;
+  ol_enable_ball(sim: number, on: number): void;
   ol_begin_edit(sim: number): void;
   ol_end_edit(sim: number): number;
   ol_get_pads(sim: number, out: number, cap: number): number;
@@ -161,7 +167,7 @@ export class OpenLeagueSim {
     if (x.ol_init() !== 0) throw new Error('ol_init failed');
     if (x.ol_sizeof_state() !== STATE || x.ol_sizeof_config() !== CONFIG)
       throw new Error(`struct layout mismatch (state ${x.ol_sizeof_state()}, config ${x.ol_sizeof_config()})`);
-    this.scratch = x.ol_alloc(Math.max(STATE, EVENT * 64));
+    this.scratch = x.ol_alloc(Math.max(STATE, EVENT * 64, 64 * (4 + BODY)));
   }
 
   /** Load from bytes, a Response, or a URL (browser: fetch; Node: pass bytes). */
@@ -265,6 +271,9 @@ export interface Motion {
   travelPeriod: number; travelPhase: number; spinPeriod: number;
 }
 
+/** Physics of an extra ball (see ol_ball_config in ol_sim.h). */
+export interface BallConfig { radius: number; mass: number; maxSpeed: number; drag: number; restitution: number; friction: number; hitForceScale: number; gravityScale: number; }
+
 /** One simulation instance. Call destroy() when done. */
 export class Arena {
   private sim: number;
@@ -328,6 +337,23 @@ export class Arena {
     x.ol_free(p);
     if (r !== 0) throw new Error(`addMover failed (${r})`);
   }
+  private nBalls = 0;
+  /** Add an extra ball to the pool. Do this while setting up the map; switch balls on and off with setExtraBall. */
+  addBall(c: BallConfig, active: boolean, body: Body): number {
+    const p = this.m.x.ol_alloc(32 + 4 + BODY), v = this.m.view(p, 36 + BODY);
+    [c.radius, c.mass, c.maxSpeed, c.drag, c.restitution, c.friction, c.hitForceScale, c.gravityScale].forEach((f, i) => v.setFloat32(i * 4, f, true));
+    v.setUint32(32, active ? 1 : 0, true); writeBody(v, 36, body);
+    const r = this.m.x.ol_add_ball(this.sim, p, p + 32); this.m.x.ol_free(p);
+    if (r < 0) throw new Error(`addBall failed (${r})`);
+    return this.nBalls++;
+  }
+  setExtraBall(i: number, active: boolean, body?: Body) {
+    const p = this.m.scratchPtr, v = this.m.view(p, 4 + BODY);
+    v.setUint32(0, active ? 1 : 0, true); if (body) writeBody(v, 4, body);
+    if (this.m.x.ol_set_extra_ball(this.sim, i, p) !== 0) throw new Error(`no extra ball ${i}`);
+  }
+  /** Take the main ball out of play, or bring it back. */
+  enableBall(on: boolean) { this.m.x.ol_enable_ball(this.sim, on ? 1 : 0); }
   /** Run several creative edits with a single arena rebuild at the end. */
   edit(f: () => void) {
     this.m.x.ol_begin_edit(this.sim);
@@ -373,7 +399,12 @@ export class Arena {
       padActive.push(!!v.getUint8(STATE_PAD_ACTIVE + i));
       padCooldown.push(v.getFloat32(STATE_PAD_COOLDOWN + i * 4, true));
     }
-    return { tick: v.getBigUint64(0, true), ball: readBody(v, 8), cars, padActive, padCooldown };
+    const out: SimState = { tick: v.getBigUint64(0, true), ball: readBody(v, 8), cars, padActive, padCooldown, balls: [] };
+    if (this.nBalls) {
+      const n = this.m.x.ol_get_balls(this.sim, p, 64), b = this.m.view(p, 64 * (4 + BODY));
+      for (let i = 0; i < n; i++) out.balls.push({ active: b.getUint32(i * (4 + BODY), true) !== 0, body: readBody(b, i * (4 + BODY) + 4) });
+    }
+    return out;
   }
 
   setBall(body: Body) {

@@ -7,7 +7,7 @@ manifest.json
 physics/main.json          partial physics config (only changed fields), clamped on import
 arenas/main/map.json       { base: "arena" | "open", sky, killZ, ball }
 arenas/main/pieces.json    solid pieces: [{kind, x, y, z, rot, pitch, roll, w, l, h, color?, ghost?, asset?, move?}]
-arenas/main/zones.json     gameplay volumes: start checkpoint finish boost launch teleport kill goal trigger
+arenas/main/zones.json     gameplay volumes: start checkpoint finish boost launch teleport kill goal trigger ball ballspawn
 arenas/main/assets.json    imported 3D files the map uses: [{id, name, ext}]
 arenas/main/assets/*       the files themselves (.glb .fbx .obj .stl); id = first 20 hex digits of the sha256
 cars/main/car.json         custom car: base preset, hitbox size, ride height, wheel radii
@@ -29,7 +29,7 @@ Mods can also be shared as text: `OLMOD1:` followed by the zip in base64 (for vi
   "version": "1.0.0",
   "author": "github-username",
   "license": "CC-BY-4.0",
-  "openleague": ">=0.6.0",
+  "openleague": ">=0.7.0",
   "provides": ["physics", "arena", "car", "mode"],
   "scriptOn": true,
   "files": { "cars/fox/body.glb": "sha256:..." }

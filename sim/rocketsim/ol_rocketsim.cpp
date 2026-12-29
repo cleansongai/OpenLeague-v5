@@ -25,6 +25,9 @@ struct OwnedShape {
 // A moving arena piece: triangles around its origin plus a motion that depends only on the tick.
 struct Mover { std::vector<float> tris; ol_motion motion{}; };
 
+// An extra ball. `ball` lives in the arena's world; before the first build only `start` is known.
+struct ExtraBall { ol_ball_config cfg{}; ol_ball_state start{}; bool active = false; Ball* ball = nullptr; MutatorConfig* conf = nullptr; };
+
 struct ol_sim {
     Arena* arena = nullptr;
     ol_config cfg{};
@@ -32,6 +35,8 @@ struct ol_sim {
     std::vector<std::vector<float>> pieces;   // extra static meshes (triangle soup, uu)
     std::vector<Mover> movers;                // moving pieces
     std::vector<btRigidBody*> moverBodies;    // their bodies in the current arena (owned by the arena)
+    std::vector<ExtraBall> balls;             // extra balls, in index order
+    bool mainBall = true;                     // false = the main ball is out of play
     bool batching = false, dirty = false;     // ol_begin_edit / ol_end_edit
     std::vector<OwnedShape> owned;            // shapes of the current arena's pieces
     float maxAABB = 0;                        // broadphase cell size floor for big custom cars (uu)
@@ -185,15 +190,49 @@ void PoseMovers(ol_sim* s) {
 
         // RocketSim puts a perfectly still ball to sleep, and nothing collides with a sleeping ball.
         // Nudge it (by 0.05 uu/s) while it lies in a moving piece's path.
-        btRigidBody& ball = s->arena->ball->_rigidBody;
+        for (size_t k = 0; k <= s->balls.size(); k++) {
+        if (k ? !s->balls[k - 1].active : !s->mainBall) continue;
+        btRigidBody& ball = (k ? s->balls[k - 1].ball : s->arena->ball)->_rigidBody;
         if (ball.m_linearVelocity.length2() == 0 && ball.m_angularVelocity.length2() == 0) {
             btVector3 lo, hi; s->arena->_bulletWorldParams.broadphase->getAabb(rb->getBroadphaseProxy(), lo, hi);
             const btVector3& p = ball.getWorldTransform().getOrigin();
-            float r = s->cfg.ball_radius * UU_TO_BT;
+            float r = (k ? s->balls[k - 1].cfg.radius : s->cfg.ball_radius) * UU_TO_BT;
             if (p.x() > lo.x() - r && p.y() > lo.y() - r && p.z() > lo.z() - r && p.x() < hi.x() + r && p.y() < hi.y() + r && p.z() < hi.z() + r)
                 ball.m_linearVelocity = btVector3(0, 0, -0.001f);
         }
+        }
     }
+}
+
+// ---- Balls in and out of play ----
+// A ball that's out of play sits still in the bottom corner of the broadphase grid with contacts off. Keeping it in
+// the world (instead of removing it) keeps the object order fixed, which rollback needs.
+void Park(Arena* a, Ball* b) {
+    BallState st;
+    const ArenaConfig& ac = a->GetArenaConfig();
+    st.pos = Vec(ac.minPos.x + 100, ac.minPos.y + 100, ac.minPos.z - 2000);
+    st.vel = Vec(); st.angVel = Vec();
+    b->SetState(st);
+    b->_rigidBody.setCollisionFlags(b->_rigidBody.getCollisionFlags() | btCollisionObject::CF_NO_CONTACT_RESPONSE);
+    b->_rigidBody.forceActivationState(ISLAND_SLEEPING);
+}
+void Unpark(Ball* b) { b->_rigidBody.setCollisionFlags(b->_rigidBody.getCollisionFlags() & ~btCollisionObject::CF_NO_CONTACT_RESPONSE); }
+
+void BuildBalls(Arena* a, std::vector<ExtraBall>& balls) {
+    for (auto& e : balls) {
+        e.conf = new MutatorConfig(a->GetMutatorConfig());
+        e.conf->ballRadius = e.cfg.radius; e.conf->ballMass = e.cfg.mass; e.conf->ballMaxSpeed = e.cfg.max_speed;
+        e.conf->ballDrag = e.cfg.drag; e.conf->ballWorldRestitution = e.cfg.restitution; e.conf->ballWorldFriction = e.cfg.friction;
+        e.conf->ballHitExtraForceScale = e.cfg.hit_force_scale;
+        e.ball = Ball::_AllocBall();
+        e.ball->_BulletSetup(a->gameMode, &a->_bulletWorld, *e.conf, false);
+        e.ball->_ownConfig = e.conf;
+        e.ball->_rigidBody.setGravity(a->_bulletWorld.getGravity() * e.cfg.gravity_scale);
+        Park(a, e.ball);
+    }
+}
+void FreeBalls(Arena* a, std::vector<ExtraBall>& balls) { // before deleting the arena
+    for (auto& e : balls) if (e.ball) { a->_bulletWorld.removeCollisionObject(&e.ball->_rigidBody); Ball::_DestroyBall(e.ball); delete e.conf; e.ball = nullptr; e.conf = nullptr; }
 }
 
 void RegisterCallbacks(ol_sim* s) {
@@ -238,7 +277,7 @@ std::vector<Car*> CarsById(Arena* a) {
 // Bullet rigid-body and wheel state instead, which makes restore bit-exact (needed for rollback netcode
 // and replay scrubbing). Raw structs => only valid for the same build; use replays (inputs) for files.
 constexpr uint32_t SNAP_MAGIC = 0x4E534C4F; // "OLSN"
-constexpr uint32_t SNAP_VERSION = 6;
+constexpr uint32_t SNAP_VERSION = 7;
 
 struct Writer {
     std::vector<uint8_t> d;
@@ -294,16 +333,18 @@ template <typename T> void GetArray(Reader& r, btAlignedObjectArray<T>& a) {
 
 // Ground objects under wheels are pointers; store them as tags.
 // 0 = none, 1 = static world, 2 = ball, 3+id = car, MOVER_TAG+i = moving piece
-constexpr uint32_t MOVER_TAG = 0x80000000u;
-uint32_t GroundTag(Arena* a, const std::vector<btRigidBody*>& movers, const void* obj) {
+constexpr uint32_t MOVER_TAG = 0x80000000u, BALL_TAG = 0x40000000u; // BALL_TAG+i = extra ball
+uint32_t GroundTag(Arena* a, const std::vector<btRigidBody*>& movers, const std::vector<ExtraBall>& balls, const void* obj) {
     if (!obj) return 0;
+    for (size_t i = 0; i < balls.size(); i++) if (obj == &balls[i].ball->_rigidBody) return BALL_TAG + (uint32_t)i;
     for (size_t i = 0; i < movers.size(); i++) if (obj == movers[i]) return MOVER_TAG + (uint32_t)i;
     if (obj == &a->ball->_rigidBody) return 2;
     for (Car* c : a->GetCars()) if (obj == &c->_rigidBody) return 3 + c->id;
     return 1;
 }
-void* GroundPtr(Arena* a, const std::vector<btRigidBody*>& movers, uint32_t tag) {
+void* GroundPtr(Arena* a, const std::vector<btRigidBody*>& movers, const std::vector<ExtraBall>& balls, uint32_t tag) {
     if (tag >= MOVER_TAG) return tag - MOVER_TAG < movers.size() ? movers[tag - MOVER_TAG] : nullptr;
+    if (tag >= BALL_TAG) return tag - BALL_TAG < balls.size() ? &balls[tag - BALL_TAG].ball->_rigidBody : nullptr;
     if (tag == 0) return nullptr;
     if (tag == 1) return a->_worldCollisionRBs.empty() ? nullptr : a->_worldCollisionRBs[0];
     if (tag == 2) return &a->ball->_rigidBody;
@@ -317,8 +358,9 @@ namespace {
 // The one way an arena is built: mode, determinism settings, physics config, then arena pieces.
 // Cars are added afterwards by the caller. Rebuilding always gives the same world object order.
 Arena* BuildArena(const ol_config& cfg, const std::vector<std::vector<float>>& pieces, const std::vector<Mover>& movers,
-                  std::vector<btRigidBody*>& moverBodies, std::vector<OwnedShape>& owned, float carNeed) {
+                  std::vector<btRigidBody*>& moverBodies, std::vector<ExtraBall>& balls, std::vector<OwnedShape>& owned, float carNeed) {
     ArenaConfig ac{};
+    for (const auto& b : balls) carNeed = std::max(carNeed, b.cfg.radius * 3.6f);
     ac.maxAABBLen = CellSize(cfg, carNeed);
     if (cfg.mode == OL_MODE_VOID) {
         // Open world: size the broadphase grid to the map, with coarser cells on bigger maps
@@ -341,6 +383,7 @@ Arena* BuildArena(const ol_config& cfg, const std::vector<std::vector<float>>& p
     for (const auto& p : pieces) owned.push_back(AddPiece(a, p));
     moverBodies.clear();
     for (const auto& m : movers) moverBodies.push_back(AddMover(a, m, owned));
+    BuildBalls(a, balls);
     return a;
 }
 
@@ -400,13 +443,14 @@ ol_sim* ol_create(const ol_config* cfg) {
     if (!g_initialized && ol_init() != 0) return nullptr;
     ol_sim* s = new ol_sim();
     if (cfg) s->cfg = *cfg; else ol_config_default(&s->cfg, OL_MODE_SOCCAR);
-    s->arena = BuildArena(s->cfg, s->pieces, s->movers, s->moverBodies, s->owned, 0);
+    s->arena = BuildArena(s->cfg, s->pieces, s->movers, s->moverBodies, s->balls, s->owned, 0);
     RegisterCallbacks(s);
     return s;
 }
 
 void ol_destroy(ol_sim* s) {
     if (!s) return;
+    FreeBalls(s->arena, s->balls);
     delete s->arena;
     FreeShapes(s->owned);
     delete s;
@@ -432,11 +476,24 @@ int ol_set_input(ol_sim* s, uint32_t id, const ol_input* in) {
 }
 
 void ol_step(ol_sim* s, uint32_t ticks) {
-    if (s->movers.empty()) { s->arena->Step((int)ticks); return; }
-    for (uint32_t i = 0; i < ticks; i++) { PoseMovers(s); s->arena->Step(1); }
+    if (s->movers.empty() && s->balls.empty()) { s->arena->Step((int)ticks); return; }
+    for (uint32_t i = 0; i < ticks; i++) {
+        PoseMovers(s);
+        for (auto& e : s->balls) { // same sleep rule as RocketSim's own ball
+            btRigidBody& rb = e.ball->_rigidBody;
+            bool still = !e.active || (rb.m_linearVelocity.length2() == 0 && rb.m_angularVelocity.length2() == 0);
+            rb.setActivationState(still ? ISLAND_SLEEPING : ACTIVE_TAG);
+        }
+        s->arena->Step(1);
+        for (auto& e : s->balls) if (e.active) e.ball->_FinishPhysicsTick(*e.conf);
+    }
 }
 
-void ol_reset_kickoff(ol_sim* s, int32_t seed) { s->arena->ResetToRandomKickoff(seed < 0 ? 0 : seed); }
+void ol_reset_kickoff(ol_sim* s, int32_t seed) {
+    if (s->mainBall) Unpark(s->arena->ball);
+    s->arena->ResetToRandomKickoff(seed < 0 ? 0 : seed);
+    if (!s->mainBall) Park(s->arena, s->arena->ball);
+}
 
 void ol_get_state(ol_sim* s, ol_state* out) {
     // RocketSim's GetState() writes pos/vel back into the object's internal state, so reading would
@@ -472,6 +529,8 @@ void ol_get_state(ol_sim* s, ol_state* out) {
 }
 
 void ol_set_ball(ol_sim* s, const ol_body* b) {
+    if (!s->mainBall) return;
+    Unpark(s->arena->ball);
     BallState bs = s->arena->ball->GetState();
     BodyIn(b, bs);
     s->arena->ball->SetState(bs);
@@ -505,6 +564,12 @@ size_t ol_snapshot(ol_sim* s, uint8_t* buf, size_t cap) {
     w.put(a->tickCount); w.put(a->_lastCarID);
     auto cars = CarsById(a);
     w.put((uint32_t)cars.size());
+    w.put((uint32_t)s->balls.size());
+    for (const auto& e : s->balls) {
+        w.put(e.cfg); w.put(e.start); w.put(e.active); w.put(e.ball != nullptr);
+        if (e.ball) { w.put(e.ball->_internalState); w.put(e.ball->_velocityImpulseCache); w.put(SaveBody(e.ball->_rigidBody)); }
+    }
+    w.put(s->mainBall);
     for (Car* c : cars) {
         w.put(c->id); w.put(c->team); w.put(c->config); w.put(c->controls);
         w.put(c->_internalState); w.put(c->_velocityImpulseCache); w.put(SaveBody(c->_rigidBody));
@@ -514,7 +579,7 @@ size_t ol_snapshot(ol_sim* s, uint8_t* buf, size_t cap) {
         w.put((uint32_t)c->_bulletVehicle.m_wheelInfo.size());
         for (int i = 0; i < c->_bulletVehicle.m_wheelInfo.size(); i++) {
             btWheelInfoRL wheel = c->_bulletVehicle.m_wheelInfo[i];
-            uint32_t tag = GroundTag(a, s->moverBodies, wheel.m_raycastInfo.m_groundObject);
+            uint32_t tag = GroundTag(a, s->moverBodies, s->balls, wheel.m_raycastInfo.m_groundObject);
             wheel.m_raycastInfo.m_groundObject = nullptr; wheel.m_clientInfo = nullptr;
             w.put(wheel); w.put(tag);
         }
@@ -561,11 +626,24 @@ int ol_restore(ol_sim* s, const uint8_t* buf, size_t len) {
     uint32_t nCars = r.get<uint32_t>();
     if (!r.ok || nCars > OL_MAX_CARS) return -3;
 
+    // Ball definitions come first (they're needed to build the world); their state is applied after
+    uint32_t nBalls = r.get<uint32_t>();
+    if (!r.ok || nBalls > OL_MAX_BALLS) return -3;
+    std::vector<ExtraBall> balls(nBalls);
+    struct BallSnap { bool built; BallState st; Vec impulse; RawBody body; };
+    std::vector<BallSnap> ballSnaps(nBalls);
+    for (uint32_t i = 0; i < nBalls; i++) {
+        balls[i].cfg = r.get<ol_ball_config>(); balls[i].start = r.get<ol_ball_state>(); balls[i].active = r.get<bool>();
+        BallSnap& b = ballSnaps[i]; b.built = r.get<bool>();
+        if (b.built) { b.st = r.get<BallState>(); b.impulse = r.get<Vec>(); b.body = r.get<RawBody>(); }
+    }
+    bool mainBall = r.get<bool>();
+
     // Rebuild a fresh arena with the same config, pieces and cars (same IDs, added in ID order)
     std::vector<OwnedShape> owned;
     std::vector<btRigidBody*> moverBodies;
-    Arena* a = BuildArena(cfg, pieces, movers, moverBodies, owned, maxAABB);
-    auto fail = [&](int code) { delete a; FreeShapes(owned); return code; };
+    Arena* a = BuildArena(cfg, pieces, movers, moverBodies, balls, owned, maxAABB);
+    auto fail = [&](int code) { FreeBalls(a, balls); delete a; FreeShapes(owned); return code; };
 
     struct PendingWheel { Car* car; int idx; uint32_t tag; };
     std::vector<PendingWheel> wheels;
@@ -609,20 +687,31 @@ int ol_restore(ol_sim* s, const uint8_t* buf, size_t len) {
     }
     a->_lastCarID = lastCarID;
     for (auto& pw : wheels) // resolve after all cars exist (a wheel can rest on another car)
-        pw.car->_bulletVehicle.m_wheelInfo[pw.idx].m_raycastInfo.m_groundObject = GroundPtr(a, moverBodies, pw.tag);
+        pw.car->_bulletVehicle.m_wheelInfo[pw.idx].m_raycastInfo.m_groundObject = GroundPtr(a, moverBodies, balls, pw.tag);
 
     a->ball->_internalState = r.get<BallState>();
     a->ball->_velocityImpulseCache = r.get<Vec>();
+    if (!mainBall) Park(a, a->ball);
     LoadBody(a->ball->_rigidBody, r.get<RawBody>());
+    for (uint32_t i = 0; i < nBalls; i++) {
+        ExtraBall& e = balls[i]; const BallSnap& b = ballSnaps[i];
+        if (b.built) {
+            if (e.active) Unpark(e.ball);
+            e.ball->_internalState = b.st; e.ball->_velocityImpulseCache = b.impulse; LoadBody(e.ball->_rigidBody, b.body);
+        } else if (e.active) { BallState st; BodyIn(&e.start.body, st); Unpark(e.ball); e.ball->SetState(st); }
+    }
     uint32_t nPads = r.get<uint32_t>();
     if (!r.ok || nPads != a->_boostPads.size()) return fail(-3);
     for (BoostPad* pad : a->_boostPads) pad->SetState(r.get<BoostPadState>());
     if (!r.ok) return fail(-3);
     a->tickCount = tick;
 
+    FreeBalls(s->arena, s->balls);
     delete s->arena;
     FreeShapes(s->owned);
     s->arena = a;
+    s->balls = std::move(balls);
+    s->mainBall = mainBall;
     s->owned = std::move(owned);
     s->pieces = std::move(pieces);
     s->movers = std::move(movers);
@@ -651,6 +740,7 @@ uint64_t ol_state_hash(ol_sim* s) {
     mix(&st.n_pads, sizeof st.n_pads);
     mix(st.pad_active, st.n_pads);
     mix(st.pad_cooldown, st.n_pads * sizeof(float));
+    for (uint32_t i = 0; i < s->balls.size(); i++) { ol_ball_state b[OL_MAX_BALLS]; ol_get_balls(s, b, OL_MAX_BALLS); mix(&b[i], sizeof b[i]); }
     return h;
 }
 
@@ -735,6 +825,47 @@ int ol_add_mover(ol_sim* s, const float* tris, uint32_t tri_count, const ol_moti
     if (m.travel_period) m.travel_phase %= m.travel_period; else m.travel_phase = 0;
     s->movers.push_back(Mover{std::vector<float>(tris, tris + tri_count * 9), m});
     return Rebuild(s);
+}
+
+int32_t ol_add_ball(ol_sim* s, const ol_ball_config* c, const ol_ball_state* start) {
+    if (s->balls.size() >= OL_MAX_BALLS) return -1;
+    auto in = [](float v, float lo, float hi) { return v >= lo && v <= hi; };
+    if (!in(c->radius, 10, 500) || !in(c->mass, 0.1f, 10000) || !in(c->max_speed, 0, 50000) || !in(c->drag, 0, 1) ||
+        !in(c->restitution, 0, 2) || !in(c->friction, 0, 10) || !in(c->hit_force_scale, 0, 50) || !in(c->gravity_scale, -10, 10)) return -2;
+    ExtraBall e; e.cfg = *c; e.start = *start; e.active = start->active != 0;
+    s->balls.push_back(e);
+    int r = Rebuild(s);
+    return r ? r : (int32_t)s->balls.size() - 1;
+}
+
+int ol_set_extra_ball(ol_sim* s, uint32_t i, const ol_ball_state* in) {
+    if (i >= s->balls.size() || !s->balls[i].ball) return -1;
+    ExtraBall& e = s->balls[i];
+    e.active = in->active != 0;
+    if (!e.active) { Park(s->arena, e.ball); return 0; }
+    BallState st; BodyIn(&in->body, st);
+    Unpark(e.ball); e.ball->SetState(st);
+    return 0;
+}
+
+uint32_t ol_get_balls(ol_sim* s, ol_ball_state* out, uint32_t cap) {
+    uint32_t n = (uint32_t)std::min<size_t>(s->balls.size(), cap);
+    for (uint32_t i = 0; i < n; i++) {
+        ExtraBall& e = s->balls[i];
+        std::memset(&out[i], 0, sizeof out[i]);
+        out[i].active = e.active;
+        if (!e.ball) { out[i].body = e.start.body; continue; }
+        BallState saved = e.ball->_internalState;
+        BodyOut(e.ball->GetState(), &out[i].body);
+        e.ball->_internalState = saved;
+    }
+    return (uint32_t)s->balls.size();
+}
+
+void ol_enable_ball(ol_sim* s, int enabled) {
+    if (s->mainBall == (enabled != 0)) return;
+    s->mainBall = enabled != 0;
+    if (enabled) Unpark(s->arena->ball); else Park(s->arena, s->arena->ball);
 }
 
 void ol_begin_edit(ol_sim* s) { s->batching = true; }
