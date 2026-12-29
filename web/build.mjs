@@ -2,12 +2,15 @@
 // copy the page and the sim. Usage: node web/build.mjs [path/to/openleague_sim.wasm]
 import { transform } from 'esbuild';
 import { readFile, writeFile, mkdir, readdir, copyFile, rm, cp } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const dist = join(here, 'dist');
-const wasm = process.argv[2] ?? join(here, '..', 'build', 'wasm', 'openleague_sim.wasm');
+// your own build of the sim if there is one, else the copy that comes with the repo (sim/build.sh makes it)
+const built = join(here, '..', 'build', 'wasm', 'openleague_sim.wasm');
+const wasm = process.argv[2] ?? (existsSync(built) ? built : join(here, 'prebuilt', 'openleague_sim.wasm'));
 
 await rm(dist, { recursive: true, force: true });
 const files = [

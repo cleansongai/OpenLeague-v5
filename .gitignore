@@ -14,3 +14,4 @@ dist/
 /web/node_modules/
 /web/dist/
 /web/test-shots/
+!web/prebuilt/*.wasm

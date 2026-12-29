@@ -50,7 +50,7 @@ with sync_playwright() as p:
     ev(f"""(() => {{ const g = {G}, me = g.cur.cars[0]; g.courseApi.setCar({{ ...me, body: {{ ...me.body, pos: [0, -2300, 20], vel: [0, 300, 0] }} }}); }})()"""); run(3); check("coins 1/21" in clock(), f"driving into a coin takes it: {clock()}")
     load("mini", "dodgeball"); run(900); page.screenshot(path=str(SHOTS / "g10-dodge.png")); check(ev(f"{G}.cur.balls.some(b => b.active)"), f"Dodgeball: balls are flying at {clock()}")
     run(6000); check(ev(f"{G}.finished"), "standing still loses: " + page.inner_text("#banner").replace("\n", " | "))
-    load("mini", "goalrush"); page.screenshot(path=str(SHOTS / "g11-goals.png")); ev(f"{G}.courseApi.setExtra(0, [0, 2300, 100], [0, 600, 0])"); page.keyboard.down("KeyW"); page.wait_for_timeout(500); run(120); page.keyboard.up("KeyW"); check("goals 1" in clock(), f"Goal Rush: {clock()}")
+    load("mini", "goalrush"); page.screenshot(path=str(SHOTS / "g11-goals.png")); ev(f"{G}.courseApi.setExtra(0, [0, 2300, 100], [0, 600, 0])"); page.keyboard.down("KeyW"); page.wait_for_timeout(500); run(120); page.keyboard.up("KeyW"); check("points 1" in clock(), f"Goal Rush: {clock()}")
     # editor
     page.keyboard.press("Tab"); page.wait_for_timeout(1200); page.select_option("select[data-map=mode]", "hide"); page.wait_for_timeout(300); page.screenshot(path=str(SHOTS / "g12-editor.png"))
     check(page.locator("[data-rule=hiders]").count() == 1, "the editor shows the mode's settings"); page.fill("[data-rule=hiders]", "3"); page.keyboard.press("Enter"); page.wait_for_timeout(200); check(ev(f"{C}.map.rules.hiders") == 3, "and saves them")

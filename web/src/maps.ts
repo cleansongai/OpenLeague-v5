@@ -1,5 +1,6 @@
 // Maps that come with the game. They're ordinary mods: load one, open the editor and take it apart.
 import { BALL_PRESETS, DEFAULT_RULES, clampMap, clampPiece, clampZone, type GameModeId, type MapInfo, type Rules, type Piece, type Zone } from './pieces.ts';
+import { run, type Draft } from './commands.ts';
 
 export interface BuiltInMap { id: string; name: string; blurb: string; mode: GameModeId; map: MapInfo; pieces: Piece[]; zones: Zone[]; script: string; }
 const P = (p: Partial<Piece>) => clampPiece(p), Z = (z: Partial<Zone>) => clampZone(z);
@@ -152,5 +153,21 @@ function goalRush(): BuiltInMap {
   return { id: 'goalrush', name: 'Goal Rush', blurb: 'Three goals, five balls, one minute. Every goal counts.', mode: 'mini', map: M('mini', { base: 'open', sky: 'day', killZ: -700, ball: false }, { game: 'goals', roundTime: 60 }), pieces, zones, script: '' };
 }
 
+/** Templates made with the editor's own build tools: the same commands you can run yourself. */
+function made(id: string, name: string, blurb: string, base: Partial<MapInfo>, steps: [string, Record<string, unknown>][]): BuiltInMap {
+  const d: Draft = { name, physics: {}, map: clampMap({ base: 'open', ball: false, ...base }), pieces: [], zones: [] }; for (const [cmd, args] of steps) run(d, cmd, args);
+  return { id, name, blurb, mode: d.map.mode, map: d.map, pieces: d.pieces, zones: d.zones, script: '' };
+}
+const ringFlight = () => made('ringflight', 'Ring Flight', 'Two levels of rings that shrink as you climb. Touch one and you go back.', { sky: 'sunset' }, [
+  ['ring_run', { x: -4000, y: -9000, facing: 90, count: 8, from: 1300, to: 900, gap: 1400, turn: 20, climb: 10, seed: 3 }], ['ring_run', { count: 10, from: 900, to: 600, gap: 1250, turn: 35, climb: 8, seed: 5 }]]);
+const tumble = () => made('tumble', 'Tumble Track', 'A party-game obstacle run: spinners, sliding doors and walls that pop up.', { sky: 'day' }, [
+  ['road', { width: 1300, bank: 10, rails: true, points: [[0, -7000, 0], [0, -3500, 0], [1500, -500, 300], [4500, 500, 300], [6500, 3000, 700], [5000, 6000, 700], [1500, 6500, 300], [-1500, 5000, 300], [-3500, 2500, 900], [-3500, -1500, 900]] }], ['gates', { count: 5, boosts: 6 }], ['obstacles', { count: 9, seed: 4 }]]);
+const hoops = () => made('hoops', 'Hoops', 'A basketball court for cars. Every basket is worth two.', { sky: 'day' }, [['pitch', { sport: 'basketball', w: 5200, l: 7600 }], ['set_map', { map: { rules: { roundTime: 120 } } }]]);
+const sumoRock = () => made('sumorock', 'Sumo Rock', 'Six cars, one platform, lava below. Last one standing wins.', { sky: 'night' }, [['sumo', { size: 4400, tiers: 1, rivals: 5, lava: true }]]);
+const bigHouse = () => made('house', 'The Big House', 'Twenty rooms full of furniture to hide behind. You seek.', { sky: 'day' }, [['building', { cols: 5, rows: 4, room: 1150, seed: 7 }], ['set_map', { map: { rules: { role: 'seek', hiders: 5, hideTime: 15, roundTime: 180 } } }]]);
+const seeker = (): BuiltInMap => ({ id: 'seeker', name: 'Seeker', blurb: 'The ball hunts for the goal by itself after every touch, faster each time. Best as a match against bots.', mode: 'default', map: M('default', { twists: { seeker: 1 } }), pieces: [], zones: [], script: '' });
+const powerUps = (): BuiltInMap => ({ id: 'powerups', name: 'Power-Up Party', blurb: 'Everyone gets random powers: long punch, freeze, magnet, grapple, twister and more. Best as a match against bots.', mode: 'default', map: M('default', { twists: { powers: 8 } }), pieces: [], zones: [], script: '' });
+const speedball = (): BuiltInMap => ({ id: 'speedball', name: 'Speedball', blurb: 'The stadium, but the ball gets faster every hit. Try it as a match against bots.', mode: 'default', map: M('default', { twists: { faster: 8 } }), pieces: [], zones: [], script: '' });
+
 /** Templates, grouped by the mode they're for. */
-export const BUILT_IN_MAPS: BuiltInMap[] = [stadium(), park(), skyline(), firstLap(), yard(), city(), coinRush(), dodgeball(), goalRush()];
+export const BUILT_IN_MAPS: BuiltInMap[] = [stadium(), park(), seeker(), powerUps(), speedball(), skyline(), firstLap(), ringFlight(), tumble(), yard(), city(), bigHouse(), coinRush(), dodgeball(), goalRush(), hoops(), sumoRock()];

@@ -10,6 +10,8 @@ export interface RoundApi {
   message(text: string, ms?: number): void;
   /** Fire the n-th ball spawner at a point. */
   throwBall(n: number, at: number[]): void;
+  /** Is this car touching lava? */
+  touching(c: CarState): boolean;
   /** The round is over. `score` is what best results are kept on (null = nothing to keep). */
   end(title: string, detail: string, score: number | null): void;
 }
@@ -21,7 +23,7 @@ export interface Round {
   tick(cur: SimState, api: RoundApi): void;
   hud(): RoundHud;
   /** A ball went into a goal. Returns true if the round deals with it (no kickoff). */
-  goal(): boolean;
+  goal(worth?: number): boolean;
   /** Coins already taken, by zone index. */
   readonly taken: Set<number>;
   readonly lowerIsBetter: boolean;
@@ -64,6 +66,18 @@ export class Driver {
   }
 }
 
+/** Tucked-away places on a map: many walls close by, spread out. */
+export function tuckedSpots(nav: Nav, want: number, random: () => number, taken: number[] = []): number[] {
+  const N = nav.nodes, scored: [number, number][] = [], stride = Math.max(1, Math.floor(N.length / 700));
+  for (let i = 0; i < N.length; i += stride) {
+    let hid = 0; for (let k = 0; k < 8; k++) { const a = (k * Math.PI) / 4; if (nav.blocked(N[i].x, N[i].y, N[i].z + 45, N[i].x + Math.cos(a) * 1100, N[i].y + Math.sin(a) * 1100, N[i].z + 45)) hid++; }
+    scored.push([hid + random() * 1.5, i]);
+  }
+  scored.sort((a, b) => b[0] - a[0]); const out: number[] = [];
+  for (const [, i] of scored) { if (out.length >= want) break; if ([...out, ...taken].every((j) => Math.hypot(N[i].x - N[j].x, N[i].y - N[j].y) > 600)) out.push(i); }
+  return out;
+}
+
 export interface HideOptions { role: 'seek' | 'hide'; hideTime: number; roundTime: number; seekSpeed: number; runSpeed: number; seed: number; }
 
 /** Hide and Seek. One seeker, everyone else hides; a hider is found when the seeker touches them. */
@@ -85,21 +99,9 @@ export class HideSeek implements Round {
     for (const b of bots) this.drivers.set(b, new Driver(b, nav));
     const marked = zones.filter((z) => z.kind === 'hide').map((z) => nav.nearest(z.x, z.y, z.z, 500)).filter((n) => n >= 0);
     this.spots = [...new Set(marked)];
-    if (this.spots.length < this.total + 2) this.spots.push(...this.findSpots(this.total * 3 + 4));
+    if (this.spots.length < this.total + 2) this.spots.push(...tuckedSpots(nav, this.total * 3 + 4, () => this.random(), this.spots));
   }
   private random() { this.rnd = (Math.imul(this.rnd, 48271) + 11) >>> 0; return (this.rnd >>> 4) / 0x10000000; }
-
-  /** Tucked-away places on a map without marked hiding spots: many walls close by, spread out. */
-  private findSpots(want: number): number[] {
-    const N = this.nav.nodes, scored: [number, number][] = [], stride = Math.max(1, Math.floor(N.length / 700));
-    for (let i = 0; i < N.length; i += stride) {
-      let hid = 0; for (let k = 0; k < 8; k++) { const a = (k * Math.PI) / 4; if (this.nav.blocked(N[i].x, N[i].y, N[i].z + 45, N[i].x + Math.cos(a) * 1100, N[i].y + Math.sin(a) * 1100, N[i].z + 45)) hid++; }
-      scored.push([hid + this.random() * 1.5, i]);
-    }
-    scored.sort((a, b) => b[0] - a[0]); const out: number[] = [];
-    for (const [, i] of scored) { if (out.length >= want) break; if ([...out, ...this.spots].every((j) => Math.hypot(N[i].x - N[j].x, N[i].y - N[j].y) > 600)) out.push(i); }
-    return out;
-  }
 
   get over() { return this.phase === 'over'; }
   frozen(id: number) { return this.phase === 'over' || (this.phase === 'hide' && id === this.seeker); }
@@ -204,7 +206,8 @@ export interface MiniOptions { game: MiniGameId; roundTime: number; }
 export const MINI_GAMES: { id: MiniGameId; name: string; blurb: string }[] = [
   { id: 'coins', name: 'Collect the coins', blurb: 'Grab every coin before the time runs out. Fastest wins.' },
   { id: 'survive', name: 'Survive', blurb: "Don't get hit by a ball and don't fall off. Longest wins." },
-  { id: 'goals', name: 'Goal rush', blurb: 'Put as many balls as you can into any goal before the time runs out.' },
+  { id: 'goals', name: 'Goal rush', blurb: 'Put as many balls as you can into the goals before the time runs out. Goals can be worth different points.' },
+  { id: 'sumo', name: 'Sumo', blurb: 'Knock the bots off the platform. Last car standing wins.' },
 ];
 
 /** Solo minigames: collect coins, survive the balls, or score as much as possible. */
@@ -218,10 +221,10 @@ export class MiniGame implements Round {
   }
   frozen() { return this.over; }
   bots() { return new Map<number, Input>(); }
-  goal() { if (this.o.game !== 'goals') return false; if (!this.over) this.count++; return true; }
+  goal(worth = 1) { if (this.o.game !== 'goals') return false; if (!this.over) this.count += worth; return true; }
   hud(): RoundHud {
     const t = this.clock ?? 0, L = this.o.roundTime * T;
-    return { blackout: null, clock: this.o.game === 'survive' ? `${(t / T).toFixed(1)} s` : this.o.game === 'coins' ? `${mmss(L - t)}   coins ${this.taken.size}/${this.coins}` : `${mmss(L - t)}   goals ${this.count}` };
+    return { blackout: null, clock: this.o.game === 'survive' ? `${(t / T).toFixed(1)} s` : this.o.game === 'coins' ? `${mmss(L - t)}   coins ${this.taken.size}/${this.coins}` : `${mmss(L - t)}   points ${this.count}` };
   }
   tick(cur: SimState, api: RoundApi) {
     if (this.over) return;
@@ -235,8 +238,56 @@ export class MiniGame implements Round {
       if (this.clock >= L) end('Time is up', `${this.taken.size} of ${this.coins} coins`, null);
     } else if (this.o.game === 'survive') {
       if (--this.next <= 0) { this.next = Math.max(45, 300 - (this.clock / T) * 4); api.throwBall(++this.shots * 5 + (this.shots >> 2), [x + me.body.vel[0] * 0.6, y + me.body.vel[1] * 0.6]); } // faster and faster
-      const hit = cur.balls.some((b, i) => b.active && dist(b.body.pos, me.body.pos) < this.radii[i] + 62), fell = z < this.map.killZ || this.zones.some((k) => k.kind === 'kill' && inZone(k, x, y, z, 30));
+      const hit = api.touching(me) || cur.balls.some((b, i) => b.active && dist(b.body.pos, me.body.pos) < this.radii[i] + 62), fell = z < this.map.killZ || this.zones.some((k) => k.kind === 'kill' && inZone(k, x, y, z, 30));
       if (hit || fell || me.isDemoed) end(fell ? 'You fell!' : 'You got hit!', `Survived ${(this.clock / T).toFixed(1)} s`, this.clock);
-    } else if (this.clock >= L) end('Time is up', `${this.count} goal${this.count === 1 ? '' : 's'}`, this.count);
+    } else if (this.clock >= L) end('Time is up', `${this.count} point${this.count === 1 ? '' : 's'}`, this.count);
+  }
+}
+
+/** Bumps push this much harder in sumo. */
+export const SUMO_BUMP = 2.2;
+export interface SumoOptions { roundTime: number; speed: number; seed: number; }
+/** Last car standing. Fall, touch lava or get demolished and you're out. Bots ram the nearest car but mind the edge. */
+export class Sumo implements Round {
+  over = false; readonly taken = new Set<number>(); readonly lowerIsBetter = true;
+  private t = -3 * T; private nav: Nav; private map: MapInfo; private zones: Zone[]; private player: number; private bots_: Map<number, { prey: number; until: number; wait: number }>; private o: SumoOptions; private rnd: number; private mid: number[]; private left: number;
+  constructor(nav: Nav, map: MapInfo, zones: Zone[], player: number, bots: number[], o: SumoOptions) {
+    this.nav = nav; this.map = map; this.zones = zones; this.player = player; this.o = o; this.rnd = (o.seed * 2654435761) >>> 0 || 1; this.left = bots.length + 1;
+    this.bots_ = new Map(bots.map((b) => [b, { prey: 0, until: 0, wait: 0 }]));
+    const N = nav.nodes; this.mid = N.length ? [0, 1].map((k) => N.reduce((a, n) => a + (k ? n.y : n.x), 0) / N.length) : [0, 0];
+  }
+  private random() { this.rnd = (Math.imul(this.rnd, 48271) + 11) >>> 0; return (this.rnd >>> 4) / 0x10000000; }
+  goal() { return false; }
+  frozen() { return this.over || this.t < 0; }
+  hud(): RoundHud { return { blackout: null, clock: this.t < 0 ? `Get ready ${Math.ceil(-this.t / T)}` : `${mmss(this.o.roundTime * T - this.t)}   ${this.left} left` }; }
+  bots(cur: SimState): Map<number, Input> {
+    const out = new Map<number, Input>();
+    for (const [id, m] of this.bots_) {
+      const c = cur.cars.find((q) => q.id === id); if (!c) continue; if (this.frozen()) { out.set(id, {}); continue; }
+      const [x, y, z] = c.body.pos, f = c.body.rot, v = c.body.vel, sp = v[0] * f[0] + v[1] * f[1];
+      if (f[8] < 0.3) { out.set(id, { jump: this.t % 50 < 8, roll: 1 }); continue; }
+      if (this.t > m.until || !cur.cars.some((q) => q.id === m.prey)) { // pick someone to ram, usually whoever is closest
+        const others = cur.cars.filter((q) => q.id !== id).sort((a, b) => dist(a.body.pos, c.body.pos) - dist(b.body.pos, c.body.pos)); m.prey = others[this.random() < 0.7 ? 0 : Math.floor(this.random() * others.length)]?.id ?? 0; m.until = this.t + 200 + this.random() * 300;
+      }
+      const prey = cur.cars.find((q) => q.id === m.prey), look = 0.16 + Math.abs(sp) / 6000; let tx = this.mid[0], ty = this.mid[1], calm = true;
+      const safe = (px: number, py: number) => this.nav.nearest(px, py, z - 17, 230) >= 0, edge = !safe(x + v[0] * look, y + v[1] * look) || !safe(x + v[0] * look * 0.5, y + v[1] * look * 0.5);
+      if (prey && !edge) { const p = prey.body, d = dist(p.pos, c.body.pos), lead = Math.min(0.6, d / 1800); const px = p.pos[0] + p.vel[0] * lead, py = p.pos[1] + p.vel[1] * lead; if (safe(px, py)) { tx = px; ty = py; calm = false; } }
+      const err = wrap(Math.atan2(ty - y, tx - x) - Math.atan2(f[1], f[0]));
+      if (edge && Math.abs(err) > 0.8) { out.set(id, { throttle: sp > 100 ? -1 : -0.4, steer: clamp(-err * 2) }); continue; }
+      const want = Math.min(this.o.speed, Math.abs(err) > 0.9 ? 500 : Math.abs(err) > 0.35 ? 900 : this.o.speed);
+      out.set(id, { throttle: clamp((want - sp) / 150), steer: clamp(err * 3), handbrake: Math.abs(err) > 1.6 && sp > 400, boost: !calm && Math.abs(err) < 0.2 && want > 1450 && sp < want });
+    }
+    return out;
+  }
+  tick(cur: SimState, api: RoundApi) {
+    if (this.over) return; this.t++; if (this.t < 0) return;
+    for (const c of cur.cars) {
+      const [x, y, z] = c.body.pos; if (!(z < this.map.killZ || c.isDemoed || api.touching(c) || this.zones.some((k) => k.kind === 'kill' && inZone(k, x, y, z, 30)))) continue;
+      if (c.id === this.player) { this.over = true; api.end("You're out!", `${this.left - 1 ? `Place ${this.left}` : 'So close'} of ${this.bots_.size + 1}, after ${mmss(this.t)}`, null); return; }
+      if (!cur.cars.some((q) => q.id === c.id)) continue;
+      this.left--; api.removeCar(c.id); if (this.left > 1) api.message(`${this.left} left`, 1200);
+    }
+    if (this.left <= 1) { this.over = true; api.end('Last car standing!', `Won in ${(this.t / T).toFixed(1)} s`, this.t); return; }
+    if (this.t >= this.o.roundTime * T) { this.over = true; api.end('Time is up', `${this.left} cars still standing`, null); }
   }
 }

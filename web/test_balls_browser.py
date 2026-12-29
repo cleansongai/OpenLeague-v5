@@ -40,7 +40,7 @@ with sync_playwright() as p:
         i = ev("(() => { const t = document.getElementById('ed-tip'), r = t.getBoundingClientRect(); return [t.hidden, t.querySelectorAll('path').length, t.innerText.length, r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight]; })()")
         if i[0] or i[1] < 5 or i[2] < 60 or not i[3]: bad.append((k, i))
         if k == "halfpipe": page.screenshot(path=str(SHOTS / "b1-tooltip.png"))
-    check(len(names) == 10 and not bad, f"all {len(names)} shapes show a tooltip with a drawing, inside the window {bad or ''}")
+    check(len(names) == 11 and not bad, f"all {len(names)} shapes show a tooltip with a drawing, inside the window {bad or ''}")
     page.mouse.move(640, 500); page.wait_for_timeout(150); check(page.is_hidden("#ed-tip"), "tooltip goes away")
     # a ball with its own physics
     page.click(sel + "button[data-zone=ball]"); page.wait_for_timeout(400)

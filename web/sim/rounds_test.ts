@@ -26,7 +26,7 @@ function setup(m: BuiltInMap, cars: number) {
   const c = new Course(m.zones, m.map, ids[0]), log: string[] = [];
   let round: Round | null = null; const res = { title: '', detail: '', score: null as number | null };
   const capi: CourseApi = { setCar: (x) => a.setCar(x), setBall: (p, v) => a.setBall({ ...a.getState().ball, pos: p as never, vel: v as never }), setExtra: (i, p, v) => a.setExtraBall(i, !!p, p ? { ...still0(p), vel: v as never } : undefined), message: (t) => log.push(t), goal: (_t, k) => { if (round?.goal() && k !== undefined && k >= 0) c.sendHome(k, capi); }, enter: () => {} };
-  const api: RoundApi = { setCar: (x) => a.setCar(x), removeCar: (i) => a.removeCar(i), message: (t) => log.push(t), throwBall: (n, p) => { c.throwAt(n, p, capi); }, end: (title, detail, score) => Object.assign(res, { title, detail, score }) };
+  const api: RoundApi = { touching: () => false, setCar: (x) => a.setCar(x), removeCar: (i) => a.removeCar(i), message: (t) => log.push(t), throwBall: (n, p) => { c.throwAt(n, p, capi); }, end: (title, detail, score) => Object.assign(res, { title, detail, score }) };
   c.restart(a.getState(), capi);
   const run = (r: Round, ticks: number, player: (me: CarState, t: number) => Input, each?: () => void) => {
     round = r; let t = 0;

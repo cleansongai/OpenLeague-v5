@@ -45,7 +45,7 @@ with sync_playwright() as p:
         if drop: page.mouse.up()
         for m in mods: page.keyboard.up(m)
         page.wait_for_timeout(350)
-    def btn(q): bb = page.locator(sel + q).bounding_box(); return (bb["x"] + bb["width"] / 2, bb["y"] + bb["height"] / 2)
+    def btn(q): page.locator(sel + q).scroll_into_view_if_needed(); page.wait_for_timeout(60); bb = page.locator(sel + q).bounding_box(); return (bb["x"] + bb["width"] / 2, bb["y"] + bb["height"] / 2)
     last = lambda: ev(f"(() => {{ const p = {C}.pieces.at(-1); return [p.kind, p.x, p.y, p.z, p.rot, p.pitch, p.roll]; }})()")
     n = lambda: ev(f"[{C}.pieces.length, {C}.zones.length]"); near = lambda a, b, t=1: all(abs(p - q) <= t for p, q in zip(a, b))
     scene(block()); cam(-2600, 0, 1500, 0, -0.5)

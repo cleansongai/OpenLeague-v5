@@ -91,7 +91,7 @@ export async function exportMod(c: Creative, author = 'player', assets: AssetAcc
   const files: Record<string, Uint8Array> = {};
   const provides: string[] = [];
   if (Object.keys(c.physics).length) { files['physics/main.json'] = strToU8(JSON.stringify(c.physics, null, 2)); provides.push('physics'); }
-  if (c.pieces.length || c.zones.length || c.map.base === 'open' || !c.map.ball || c.map.ballAsset || c.map.mode !== 'default') {
+  if (c.pieces.length || c.zones.length || c.map.base === 'open' || !c.map.ball || c.map.ballAsset || c.map.mode !== 'default' || c.map.twists || c.map.freeBoost) {
     files['arenas/main/map.json'] = strToU8(JSON.stringify(c.map, null, 2));
     files['arenas/main/pieces.json'] = strToU8(JSON.stringify(c.pieces, null, 2));
     files['arenas/main/zones.json'] = strToU8(JSON.stringify(c.zones, null, 2));

@@ -2,6 +2,7 @@
 import { OpenLeagueSim } from '../sim/openleague-sim.ts';
 import { Game } from './game.ts';
 import { loadSettings, type Settings } from './settings.ts';
+import { connectLive, makeApi } from './live.ts';
 
 const $ = (id: string) => document.getElementById(id)!;
 const status = $('status'), bar = $('load-bar'), start = $('start') as HTMLButtonElement;
@@ -40,8 +41,8 @@ async function boot() {
         const canvas = $('view') as HTMLCanvasElement;
         const game = new Game(sim, canvas, $('hud'), $('menu'), loadSettings(saved));
         hot?.snapshot(() => ({ settings: game.getSaved() }));
-        (window as unknown as { openleague: unknown }).openleague = { sim, game }; // for the console and modders
-        game.start();
+        const api = makeApi(game); (window as unknown as { openleague: unknown }).openleague = { sim, game, api }; // for the console and modders
+        game.start(); connectLive(game, api);
         canvas.focus();
       }, { once: true });
     };

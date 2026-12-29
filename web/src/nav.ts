@@ -13,7 +13,11 @@ export class Nav {
   private stamp: Uint32Array; private pass = 0;
   private stadium: boolean;
 
-  constructor(tris: Float32Array, stadium: boolean, seeds: number[][]) {
+  /** Triangles from this index on are lava: they block the way and can't be stood on. */
+  private lavaFrom: number;
+
+  constructor(tris: Float32Array, stadium: boolean, seeds: number[][], lavaFrom = Infinity) {
+    this.lavaFrom = lavaFrom;
     this.t = tris; this.stadium = stadium; this.stamp = new Uint32Array(tris.length / 9);
     for (let i = 0; i < tris.length / 9; i++) {
       const o = i * 9, x0 = Math.min(tris[o], tris[o + 3], tris[o + 6]), x1 = Math.max(tris[o], tris[o + 3], tris[o + 6]), y0 = Math.min(tris[o + 1], tris[o + 4], tris[o + 7]), y1 = Math.max(tris[o + 1], tris[o + 4], tris[o + 7]);
@@ -39,7 +43,7 @@ export class Nav {
 
   /** Heights of everything flat enough to stand on at (x, y). */
   private floors(x: number, y: number): number[] {
-    const out: number[] = [], t = this.t;
+    const out: number[] = [], hot: number[] = [], t = this.t;
     if (this.stadium && Math.abs(x) < 3800 && Math.abs(y) < 4850 && Math.abs(x) + Math.abs(y) < 7600) out.push(0);
     for (const i of this.bins.get(this.key(Math.floor(x / BIN), Math.floor(y / BIN))) ?? []) {
       const o = i * 9, ax = t[o], ay = t[o + 1], bx = t[o + 3], by = t[o + 4], cx = t[o + 6], cy = t[o + 7], d = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
@@ -47,9 +51,9 @@ export class Nav {
       const u = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) / d, v = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) / d, w = 1 - u - v;
       if (u < -1e-6 || v < -1e-6 || w < -1e-6) continue;
       const e1 = [bx - ax, by - ay, t[o + 5] - t[o + 2]], e2 = [cx - ax, cy - ay, t[o + 8] - t[o + 2]], n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
-      if (Math.abs(n[2]) / (Math.hypot(n[0], n[1], n[2]) || 1) > 0.75) out.push(u * t[o + 2] + v * t[o + 5] + w * t[o + 8]);
+      if (Math.abs(n[2]) / (Math.hypot(n[0], n[1], n[2]) || 1) > 0.75) (i >= this.lavaFrom ? hot : out).push(u * t[o + 2] + v * t[o + 5] + w * t[o + 8]);
     }
-    return out;
+    return hot.length ? out.filter((f) => !hot.some((h) => h >= f - 1 && h < f + 60)) : out;
   }
   /** The node at a grid cell within `step` of height z (made if needed), or -1. */
   private reach(cx: number, cy: number, z: number, step: number): number {

@@ -4,7 +4,7 @@ export interface HudState {
   boost: number; speed: number; supersonic: boolean; unlimited: boolean;
   showScore: boolean; score: number[]; paused: boolean; timeline: { pos: number; len: number } | null;
   ballCam: boolean; gamepad: string;
-  clock: string; countdown: number; mode: string; blackout: string | null;
+  clock: string; countdown: number; mode: string; blackout: string | null; power: { icon: string; name: string; key: string; ready: number } | null;
 }
 
 export class Hud {
@@ -12,14 +12,14 @@ export class Hud {
   private score: HTMLElement; private toastEl: HTMLElement; private help: HTMLElement; private timeline: HTMLElement;
   private bar: HTMLElement; private camLabel: HTMLElement; private pad: HTMLElement;
   private toastTimer = 0;
-  private clock: HTMLElement; private countdown: HTMLElement; private bannerEl: HTMLElement; private modeEl: HTMLElement; private scriptEl: HTMLElement; private dark: HTMLElement;
+  private clock: HTMLElement; private countdown: HTMLElement; private bannerEl: HTMLElement; private modeEl: HTMLElement; private scriptEl: HTMLElement; private dark: HTMLElement; private power: HTMLElement; private powerWas = '';
 
   constructor(root: HTMLElement) {
     const $ = (s: string) => root.querySelector(s) as HTMLElement;
     this.boostNum = $('#boost-num'); this.boostRing = root.querySelector('#boost-ring') as SVGCircleElement;
     this.speed = $('#speed'); this.score = $('#score'); this.toastEl = $('#toast'); this.help = $('#help');
     this.timeline = $('#timeline'); this.bar = $('#timeline-bar'); this.camLabel = $('#cam'); this.pad = $('#pad');
-    this.clock = $('#clock'); this.countdown = $('#countdown'); this.bannerEl = $('#banner'); this.modeEl = $('#mode'); this.scriptEl = $('#script-status'); this.dark = $('#blackout');
+    this.clock = $('#clock'); this.countdown = $('#countdown'); this.bannerEl = $('#banner'); this.modeEl = $('#mode'); this.scriptEl = $('#script-status'); this.dark = $('#blackout'); this.power = $('#power');
   }
 
   banner(title: string, sub: string) {
@@ -49,6 +49,8 @@ export class Hud {
     this.clock.textContent = s.clock; this.clock.hidden = !s.clock;
     this.countdown.textContent = s.countdown ? String(s.countdown) : ''; this.countdown.hidden = !s.countdown;
     this.modeEl.textContent = s.mode;
+    this.power.hidden = !s.power;
+    if (s.power) { const p = s.power; this.power.style.setProperty('--r', `${Math.round(p.ready * 100)}%`); if (p.icon + p.name !== this.powerWas) { this.powerWas = p.icon + p.name; this.power.innerHTML = '<i></i><b></b><span></span>'; (this.power.children[0] as HTMLElement).textContent = p.icon; (this.power.children[1] as HTMLElement).textContent = p.name; (this.power.children[2] as HTMLElement).textContent = p.key; this.power.classList.toggle('on', !!p.icon); } }
     this.dark.hidden = s.blackout === null; if (s.blackout !== null) (this.dark.firstElementChild as HTMLElement).textContent = s.blackout;
   }
 

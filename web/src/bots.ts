@@ -31,12 +31,13 @@ export interface BallPath { step: number; pos: V3[]; vel: V3[]; }
 
 const PATH_TICKS = 4, PATH_LEN = 120 * 4 / PATH_TICKS; // 4 s
 
-export function predictBall(predictor: Arena, ball: Body): BallPath {
+/** `steer`: bends the ball's course between steps (the seeker ball). */
+export function predictBall(predictor: Arena, ball: Body, steer?: (b: Body, ticks: number) => Body): BallPath {
   predictor.setBall(ball);
   const pos: V3[] = [], vel: V3[] = [];
   for (let i = 0; i < PATH_LEN; i++) {
     predictor.step(PATH_TICKS);
-    const b = predictor.getState().ball;
+    let b = predictor.getState().ball; if (steer) { b = steer(b, PATH_TICKS); predictor.setBall(b); }
     pos.push([...b.pos]); vel.push([...b.vel]);
   }
   return { step: PATH_TICKS, pos, vel };

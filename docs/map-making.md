@@ -44,6 +44,22 @@ Hide and Seek is played against bots until online play exists. Bots work out whe
 
 Loading a template from the menu keeps the map you were building; "Bring back" returns to it.
 
+## Build modes
+The four buttons at the top left of the editor swap in tools for one kind of map. They came out of looking at what people actually build and film (`docs/creator-notes.md`).
+
+- **Rings & Races**: *Ring run* adds a level of shrinking rings, and the next level carries on from the last ring. *P* drops a single ring where you are, facing where you look. *Draw a road* follows your clicks with a smooth, banked road; *Gates along a road* and *Moving obstacles* turn it into a race or an obstacle run.
+- **Sports & Goals**: *Pitch maker* builds a whole court (basketball, net game, air hockey, four goals, inside out or your own), *Hoop goal* adds one basket, *Fair sides* copies your half to the other team exactly. Goals can be worth more than one point.
+- **Party Arenas**: *Sumo platform*, *Building maker* (rooms that can all be reached), *Scatter cover*, *Find hiding spots*, *The floor is lava*.
+- **Twists**: "Rocket car soccer, but…" Seeker ball, power-ups, faster every hit, growing ball, freezing ball, changing gravity, moody ball, swap places, pitch black, car size. They work in matches against bots, and can be combined.
+
+Tick **Lava** on any shape, moving ones and rings included, and touching it sends the car back. **Check this map** lists what would stop a map from playing.
+
+### Seeker ball
+After a touch the ball curves towards the goal that team scores in, faster each time. If it bounces off the wall behind a goal it turns around. Use the twist for the main ball, or give any placed ball the Seeker preset. On your own maps it looks for Goal zones.
+
+### Power-ups
+Long Punch, Shockwave, Freeze, Magnet, Trade Places, Grapple, Sticky Car, Twister and Dash. Middle mouse, G or the right stick button uses the one you hold. On maps without a main ball only the ones that act on cars are dealt.
+
 ## Moving pieces
 "Make it move" sends a piece back and forth and/or spins it. Cars ride on moving pieces and get hit by them, and it
 all stays deterministic. At most 64 per map, 50,000 triangles each.

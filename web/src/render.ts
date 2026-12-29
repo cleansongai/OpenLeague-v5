@@ -528,7 +528,7 @@ export class World {
   setBallRadius(r: number) { this.ballRadius = r; this.refreshBall(); }
   private refreshBall() {
     const next = { radius: this.ballRadius, asset: this.ballAsset }; if (this.ball.look === JSON.stringify([next, !!next.asset && !!assetObject(next.asset)])) return;
-    this.dropBall(this.ball); this.ball = makeBall(next); this.ball.mesh.visible = this.showBall; this.scene.add(this.ball.mesh, this.ball.shadow);
+    this.dropBall(this.ball); this.ball = makeBall(next); this.ball.mesh.visible = this.showBall; this.scene.add(this.ball.mesh, this.ball.shadow); this.glow();
   }
   private dropBall(b: BallView) { this.scene.remove(b.mesh, b.shadow); disposeBall(b.mesh); b.shadow.geometry.dispose(); (b.shadow.material as THREE.Material).dispose(); }
   /** Looks of the map's extra balls, in the sim's order. */
@@ -551,7 +551,26 @@ export class World {
     this.stadium.visible = this.pads.group.visible = map.base === 'arena';
     this.showBall = map.ball; this.ballAsset = map.ballAsset; this.refreshBall();
     this.ball.mesh.visible = map.ball; this.ball.shadow.visible = false;
+    (this.scene.background as THREE.Color).set(0x0b1220); this.dark = false;
     if (editing) this.setExtraBalls([]); // the editor draws them as objects you can grab
+  }
+
+  private dark = false;
+  /** Only the balls can be seen from far away. Until the next setMap. */
+  goDark() { this.dark = true; this.map.goDark(); (this.scene.background as THREE.Color).set(0); this.glow(); }
+  private glow() { if (this.dark) for (const b of [this.ball, ...this.extra]) b.mesh.traverse((n) => { const m = (n as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined; if (m && !Array.isArray(m)) { m.fog = false; m.emissive?.set('#ffffff'); if (m.map) m.emissiveMap = m.map; m.emissiveIntensity = 0.35; m.needsUpdate = true; } }); }
+  private bursts: { m: THREE.Mesh; t: number }[] = [];
+  /** A quick expanding ring where a power was used. */
+  burst(at: number[], kind: string) {
+    const c = { punch: 0xff8a1c, shove: 0xf87171, freeze: 0x7dd3fc, magnet: 0xf472b6, swap: 0xa78bfa, grapple: 0x4ade80, sticky: 0xfacc15, twister: 0xcbd5e1, dash: 0xfef08a }[kind] ?? 0xffffff;
+    const m = new THREE.Mesh(new THREE.TorusGeometry(1, 0.06, 8, 40), new THREE.MeshBasicMaterial({ color: c, transparent: true, depthWrite: false })); m.rotation.x = Math.PI / 2; toThree(at[0], at[1], at[2], m.position); this.scene.add(m); this.bursts.push({ m, t: 0 });
+  }
+  private drawBursts(dt: number) { for (const b of this.bursts) { b.t += dt; b.m.scale.setScalar(80 + b.t * 1500); (b.m.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 1 - b.t * 2); if (b.t > 0.5) { this.scene.remove(b.m); b.m.geometry.dispose(); (b.m.material as THREE.Material).dispose(); } } this.bursts = this.bursts.filter((b) => b.t <= 0.5); }
+
+  /** One picture from a given camera, as a data URL. */
+  picture(cam: THREE.PerspectiveCamera, width = 1024): string {
+    const c = this.renderer.domElement, w = c.width, h = c.height; this.renderer.render(this.scene, cam);
+    const out = document.createElement('canvas'); out.width = Math.min(width, w); out.height = Math.round((out.width * h) / w); out.getContext('2d')!.drawImage(c, 0, 0, out.width, out.height); return out.toDataURL('image/jpeg', 0.85);
   }
 
   /** Everything solid you can put things on: the map's pieces, plus the stadium when it's there. */
@@ -604,6 +623,7 @@ export class World {
       if (on) this.drawBall(b, prev.balls[i]?.active ? prev.balls[i].body : c.body, c.body, alpha, dt, flat);
     });
 
+    if (this.bursts.length) this.drawBursts(dt);
     // Cars (create/remove models as cars come and go)
     const seen = new Set<number>();
     for (const c of cur.cars) {

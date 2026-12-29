@@ -7,7 +7,7 @@ import { ballObject } from './ballview.ts';
 import type { Motion } from '../sim/openleague-sim.ts';
 
 export interface MapNode { obj: THREE.Group; type: 'piece' | 'zone'; index: number; }
-const DEFAULT_COLOR: Record<string, string> = { ramp: '#e2e8f0', kicker: '#fbbf24', curve: '#cbd5e1', halfpipe: '#cbd5e1', ring: '#38bdf8', tube: '#a5b4fc', pillar: '#94a3b8', wall: '#cbd5e1', sphere: '#f0abfc', block: '#d9dfe8' };
+const DEFAULT_COLOR: Record<string, string> = { ramp: '#e2e8f0', kicker: '#fbbf24', curve: '#cbd5e1', halfpipe: '#cbd5e1', ring: '#38bdf8', tube: '#a5b4fc', pillar: '#94a3b8', wall: '#cbd5e1', sphere: '#f0abfc', road: '#e2e8f0', block: '#d9dfe8' };
 
 /** Piece rotation as a three.js quaternion (sim y and z swap places). */
 export function pieceQuat(p: { rot: number; pitch?: number; roll?: number }) {
@@ -77,6 +77,10 @@ function zoneObject(z: Zone, editing: boolean): THREE.Group {
   }
   if (z.kind === 'goal') { const m = new THREE.Mesh(box, glass(0.22)); m.position.y = z.h / 2; g.add(m, edges); return g; }
   // gates: checkpoint, finish, teleport
+  if (z.fly) { // in the air: a round gate, to sit inside a ring
+    const m = new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.7 }), rim = new THREE.Mesh(new THREE.TorusGeometry(z.w / 2, 9, 8, 40), m), disc = new THREE.Mesh(new THREE.CircleGeometry(z.w / 2, 40), glass(0.1));
+    rim.scale.y = disc.scale.y = z.h / z.w; rim.rotation.y = disc.rotation.y = Math.PI / 2; rim.position.y = disc.position.y = z.h / 2; disc.name = 'sheet'; g.add(rim, disc); return g;
+  }
   const t = 28, mat = new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.7 }); mat.name = 'gate';
   for (const s of [-1, 1]) { const post = new THREE.Mesh(new THREE.BoxGeometry(t, z.h, t), mat); post.position.set(0, z.h / 2, (s * z.w) / 2); g.add(post); }
   const bar = new THREE.Mesh(new THREE.BoxGeometry(t, t, z.w + t), mat); bar.position.y = z.h; g.add(bar);
@@ -118,6 +122,7 @@ export class MapView {
   set(pieces: Piece[], zones: Zone[], map: MapInfo, editing: boolean) {
     this.clear();
     this.zones = zones; this.open = map.base === 'open'; this.shadows = this.open || pieces.length > 0;
+    this.sky.visible = true;
     const s = SKIES[map.sky]; (['top', 'mid', 'low'] as const).forEach((k) => this.skyMat.uniforms[k].value.set(s[k]));
     const fog = this.scene.fog as THREE.Fog; fog.color.set(s.fog); fog.near = this.open ? 14000 : 9000; fog.far = this.open ? 45000 : 20000;
     this.hemi.color.set(s.hemi[0]); this.hemi.groundColor.set(s.hemi[1]); this.hemi.intensity = s.hemi[2] * (this.open ? 1 : 1.7); this.sun.color.set(s.sun[0]); this.sun.intensity = s.sun[1];
@@ -129,7 +134,8 @@ export class MapView {
         if (src) { const o = src.clone(true), size = o.userData.size ?? new THREE.Box3().setFromObject(src).getSize(new THREE.Vector3()); src.userData.size = size; o.scale.set(p.w / (size.x || 1), p.h / (size.y || 1), p.l / (size.z || 1)); node.add(o); }
         else node.add(new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(p.w, p.h, p.l)), new THREE.LineBasicMaterial({ color: 0xf87171 }))); // file not loaded
       } else {
-        const m = new THREE.Mesh(geometryFor(p), gridMaterial(p.color ?? DEFAULT_COLOR[p.kind])); m.castShadow = m.receiveShadow = true; m.userData.own = true;
+        const m = new THREE.Mesh(geometryFor(p), gridMaterial(p.color ?? (p.lava ? '#ff5a1f' : DEFAULT_COLOR[p.kind])));
+        if (p.lava) { const mt = m.material as THREE.MeshStandardMaterial; mt.emissive.set(p.kind === 'ring' ? p.color ?? '#ff5a1f' : '#ff3d00'); mt.emissiveIntensity = p.kind === 'ring' ? 0.35 : 0.7; } m.castShadow = m.receiveShadow = true; m.userData.own = true;
         if (p.ghost) { const mt = m.material as THREE.MeshStandardMaterial; mt.transparent = true; mt.opacity = 0.35; m.castShadow = false; }
         node.add(m);
       }
@@ -140,6 +146,9 @@ export class MapView {
     this.group.updateMatrixWorld(true);
   }
   private add(obj: THREE.Group, type: 'piece' | 'zone', index: number) { obj.userData.node = { type, index }; this.nodes.push({ obj, type, index }); this.group.add(obj); }
+
+  /** Pitch black apart from what's close to the camera. */
+  goDark() { const f = this.scene.fog as THREE.Fog; f.color.set(0); f.near = 250; f.far = 1700; this.sky.visible = false; }
 
   /** The object being dragged in the editor: leave its pose alone. */
   held: THREE.Object3D | null = null;

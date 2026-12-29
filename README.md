@@ -13,6 +13,9 @@ An open-source, browser-first rocket-car soccer sandbox with physics faithful en
 - **Sharing:** export/import `.olmod` files now, with a free GitHub-backed mod directory later.
 - **Built-in bots** in the browser. Custom bots (ONNX, scripts, external programs) come with the desktop app.
 
+## Build maps with an AI helper or your own scripts
+OpenLeague has an MCP server and a local API: ask Claude (or any MCP app) for "a 12-ring course that gets tighter" and watch it appear in the open game. See [docs/mcp.md](docs/mcp.md).
+
 ## Optional: the official look
 
 Anyone who owns Rocket League can run the separate **OpenLeague AssetKit** on their own computer to pull arena and car meshes from their own install. Those files stay on that machine. OpenLeague never ships, hosts or shares them. See [LEGAL.md](LEGAL.md).

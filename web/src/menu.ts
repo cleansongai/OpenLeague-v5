@@ -10,7 +10,7 @@ import { BODIES, SHADES, ACCENTS, RIMS, FLAMES, DECALS, ACTIONS, hitboxOf, keyLa
 import { DIFFICULTIES } from './bots.ts';
 import { BUILT_IN_MAPS, type BuiltInMap } from './maps.ts';
 import { MINI_GAMES } from './rounds.ts';
-import { clampMap, GAME_MODES, type GameModeId } from './pieces.ts';
+import { clampMap, GAME_MODES, TWISTS, type GameModeId } from './pieces.ts';
 import { backupMap, lastMap } from './settings.ts';
 import { addAsset, assetBytes } from './assets.ts';
 import { PHYSICS_PRESETS, PHYSICS_LIMITS, exportMod, importMod, modToText, modFromText, sanitizeCar } from './mod.ts';
@@ -102,7 +102,8 @@ export class Menu {
           <p class="hint">${esc(DIFFICULTIES[diff].blurb)}</p>
           <h3>Match length</h3>${this.chips('minutes', ['2 min', '5 min', '10 min'], [2, 5, 10].indexOf(s.matchMinutes))}
           <p class="hint">Matches start with a 3 s countdown; a tie at 0:00 goes to sudden-death overtime.</p></div>
-        <div><h3>Freeplay</h3><div class="toggles">${tg('unlimitedBoost', 'Unlimited boost')}${tg('bot', 'Bot opponent')}</div>
+        <div><h3>Rocket car soccer, but…</h3><div class="chips">${TWISTS.map((t) => `<button data-twist="${t.id}" class="${cr.map.twists && t.id in cr.map.twists ? 'on' : ''}" title="${esc(t.help)}">${esc(t.label)}</button>`).join('')}</div><p class="hint">Bend a rule, in freeplay or a match. Set how strong each one is in the map editor, under Twists.</p>
+          <h3>Freeplay</h3><div class="toggles">${tg('unlimitedBoost', 'Unlimited boost')}${tg('bot', 'Bot opponent')}</div>
           <h3>Both modes</h3><div class="toggles">${tg('ballCam', 'Ball cam by default')}${tg('prediction', 'Ball prediction line')}</div>
           <p class="hint">Settings and your loadout are saved in this browser.</p></div></div>`;
     }
@@ -145,7 +146,7 @@ export class Menu {
   }
 
   private templates(mode: GameModeId) {
-    return `<div class="maplist">${BUILT_IN_MAPS.map((m, i) => (m.mode === mode ? `<button data-loadmap="${i}" data-map-id="${m.id}"><b>${esc(m.name)}</b><span>${esc(m.blurb)}</span></button>` : '')).join('')}</div>`;
+    return `<div class="maplist${mode === 'default' && this.tab === 'play' ? ' two' : ''}">${BUILT_IN_MAPS.map((m, i) => (m.mode === mode ? `<button data-loadmap="${i}" data-map-id="${m.id}"><b>${esc(m.name)}</b><span>${esc(m.blurb)}</span></button>` : '')).join('')}</div>`;
   }
   private undoLoad() { const m = lastMap(); return m && m.name !== this.s.creative.name ? `<div class="chips"><button data-lastmap>Bring back "${esc(m.name)}"</button></div>` : ''; }
   /** Options of the round-based modes. Saved in the map. */
@@ -157,7 +158,7 @@ export class Menu {
       <h3>Time to hide</h3>${this.chips('r-hideTime', RULE_VALUES.hideTime.map((v) => `${v} s`), RULE_VALUES.hideTime.indexOf(r.hideTime))}${time(RULE_VALUES.roundTime)}
       <h3>Bot difficulty</h3>${this.chips('difficulty', DIFFICULTIES.map((d) => d.name), diff)}
       <p class="hint">Touch a car to find it. Bots run when you get close. Everyone else is a bot for now: playing with friends needs online play, which isn't built yet.</p>`;
-    return `<h3>Game</h3>${this.chips('r-game', MINI_GAMES.map((m) => m.name), MINI_GAMES.findIndex((m) => m.id === r.game))}<p class="hint">${MINI_GAMES.find((m) => m.id === r.game)!.blurb}</p>${r.game === 'survive' ? '' : time(RULE_VALUES.roundTime)}
+    return `<h3>Game</h3>${this.chips('r-game', MINI_GAMES.map((m) => m.name), MINI_GAMES.findIndex((m) => m.id === r.game))}<p class="hint">${MINI_GAMES.find((m) => m.id === r.game)!.blurb}</p>${r.game === 'survive' ? '' : time(RULE_VALUES.roundTime)}${r.game === 'sumo' ? `<h3>Bots</h3>${this.chips('r-rivals', ['1', '2', '3', '4', '5', '6', '7'], r.rivals - 1)}<h3>Bot difficulty</h3>${this.chips('difficulty', DIFFICULTIES.map((q) => q.name), diff)}` : ''}
       <p class="hint">Your best result on each map is saved in this browser.</p>`;
   }
 
@@ -250,6 +251,7 @@ export class Menu {
         case 'r-hiders': cr.map.rules.hiders = i + 1; this.onChange('match'); break;
         case 'r-hideTime': cr.map.rules.hideTime = RULE_VALUES.hideTime[i]; this.onChange('match'); break;
         case 'r-roundTime': cr.map.rules.roundTime = RULE_VALUES.roundTime[i]; this.onChange('match'); break;
+        case 'r-rivals': cr.map.rules.rivals = i + 1; this.onChange('match'); break;
         case 'r-game': cr.map.rules.game = MINI_GAMES[i].id; this.onChange('match'); break;
         case 'mode': { const other = cr.map.mode !== 'default'; if (other) this.load(BUILT_IN_MAPS[0]); s.mode = i ? 'match' : 'freeplay'; this.onChange(other ? 'mod' : 'match'); break; }
         case 'teamSize': s.teamSize = (i + 1) as 1 | 2 | 3; this.onChange('match'); break;
@@ -274,6 +276,7 @@ export class Menu {
       this.load(BUILT_IN_MAPS[Number(d.loadmap)]); s.mode = 'freeplay';
       this.onChange('mod'); this.toggle(false); return;
     }
+    if (d.twist) { const w = { ...cr.map.twists }; if (d.twist in w) delete w[d.twist]; else w[d.twist] = TWISTS.find((t) => t.id === d.twist)!.def; if (Object.keys(w).length) cr.map.twists = w; else delete cr.map.twists; this.onChange('match'); this.render(); return; }
     if (d.view) { this.view = d.view as GameModeId; this.render(); return; }
     if (d.usemode) { cr.map.mode = d.usemode as GameModeId; s.mode = 'freeplay'; this.onChange('mod'); this.render(); return; }
     if ('lastmap' in d) { const m = lastMap(); if (m) { this.backup(); Object.assign(cr, m); s.mode = 'freeplay'; this.onChange('mod'); this.toggle(false); } return; }

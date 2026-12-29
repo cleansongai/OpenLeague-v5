@@ -5,7 +5,7 @@
 // launchers, teleports, kill volumes, script triggers). Pieces can move: they follow a path and/or spin.
 import type { Motion } from '../sim/openleague-sim.ts';
 
-export type PieceKind = 'block' | 'ramp' | 'kicker' | 'pillar' | 'wall' | 'curve' | 'ring' | 'tube' | 'halfpipe' | 'sphere' | 'mesh';
+export type PieceKind = 'block' | 'ramp' | 'kicker' | 'pillar' | 'wall' | 'curve' | 'ring' | 'tube' | 'halfpipe' | 'sphere' | 'road' | 'mesh';
 
 export interface Move {
   dx: number; dy: number; dz: number;  // travel from the resting place (uu), there and back
@@ -23,6 +23,10 @@ export interface Piece {
   color?: string;                      // #rrggbb
   asset?: string;                      // kind 'mesh': id of the imported file
   ghost?: boolean;                     // visual only, no collision
+  lava?: boolean;                      // touching it sends you back (or knocks you out)
+  points?: number[][];                 // road: the line it follows, relative to x, y, z (top surface)
+  closed?: boolean; rails?: boolean;   // road: joins up with its start; has side rails
+  bank?: number;                       // road: how far it leans into corners at most (degrees)
   move?: Move;
 }
 
@@ -38,6 +42,7 @@ export interface BallProps {
   maxSpeed: number;  // uu/s
   hit: number;       // extra punch from car hits (1 = normal)
   gravity: number;   // times the map's gravity (0 = floats, negative = falls up)
+  seeker?: boolean;  // homes in on a goal after a touch
   color?: string; asset?: string;
 }
 export const DEFAULT_BALL: BallProps = { radius: 91.25, mass: 30, bounce: 0.6, friction: 0.35, drag: 0.03, maxSpeed: 6000, hit: 1, gravity: 1 };
@@ -47,6 +52,8 @@ export const BALL_PRESETS: { id: string; name: string; props: BallProps }[] = [
   { id: 'bowling', name: 'Bowling ball', props: { ...DEFAULT_BALL, radius: 75, mass: 400, bounce: 0.15, friction: 0.6, hit: 0.15 } },
   { id: 'bouncy', name: 'Super bouncy', props: { ...DEFAULT_BALL, radius: 60, mass: 15, bounce: 0.97, drag: 0.01 } },
   { id: 'giant', name: 'Giant', props: { ...DEFAULT_BALL, radius: 350, mass: 120 } },
+  { id: 'seeker', name: 'Seeker', props: { ...DEFAULT_BALL, color: '#fb7185', seeker: true } },
+  { id: 'puck', name: 'Puck', props: { ...DEFAULT_BALL, radius: 80, mass: 25, bounce: 0.95, friction: 0, drag: 0.002, gravity: 3, hit: 0.8 } },
   { id: 'space', name: 'Zero gravity', props: { ...DEFAULT_BALL, gravity: 0, drag: 0.1 } },
 ];
 export const MAX_BALLS = 64;
@@ -63,13 +70,15 @@ export interface Zone {
   target?: string;                     // teleport: name of the zone to come out of
   team?: number;                       // goal: the team that scores when the ball goes in
   ball?: BallProps;                    // ball, ballspawn
+  fly?: boolean;                       // checkpoint in the air: you come back flying
+  worth?: number;                      // goal: points per ball (1 when missing)
   hover?: boolean;                     // ball: hangs in place until something hits it
   every?: number;                      // ballspawn: also spawn on a timer, every N seconds (0 = off)
   max?: number;                        // ballspawn: balls in play at once; the oldest is reused
 }
 
 export type GameModeId = 'default' | 'trials' | 'hide' | 'mini';
-export type MiniGameId = 'coins' | 'survive' | 'goals';
+export type MiniGameId = 'coins' | 'survive' | 'goals' | 'sumo';
 /** Settings of the round-based modes. They travel with the map. */
 export interface Rules {
   role: 'seek' | 'hide';     // hide and seek: what the player does
@@ -77,15 +86,16 @@ export interface Rules {
   hideTime: number;          // hide and seek: seconds to hide
   roundTime: number;         // seconds on the clock
   game: MiniGameId;          // minigame: which one
+  rivals: number;            // sumo: bots in the ring
 }
-export const DEFAULT_RULES: Rules = { role: 'seek', hiders: 4, hideTime: 15, roundTime: 120, game: 'coins' };
+export const DEFAULT_RULES: Rules = { role: 'seek', hiders: 4, hideTime: 15, roundTime: 120, game: 'coins', rivals: 5 };
 export const GAME_MODES: { id: GameModeId; name: string; color: string; blurb: string; needs: string }[] = [
   { id: 'default', name: 'Default', color: '#60a5fa', blurb: 'Just the arena and a ball. Freeplay, or a match against bots.', needs: 'Nothing extra needed.' },
   { id: 'trials', name: 'Time Trials', color: '#facc15', blurb: 'Race the clock and your own ghost through the checkpoints.', needs: 'Needs a Start and a Finish. Checkpoints go in between, in number order.' },
   { id: 'hide', name: 'Hide and Seek', color: '#a3e635', blurb: 'Hunt down hiding bots, or hide while one hunts you.', needs: 'Works on any map with ground to drive on. Hiding spots tell bots where to go; without them they find their own.' },
   { id: 'mini', name: 'MiniGame', color: '#f472b6', blurb: 'Quick solo challenges: coins, dodging, goal rush.', needs: 'Coins needs Coin zones, Survive needs Ball spawners, Goal rush needs balls and Goals.' },
 ];
-export interface MapInfo { base: 'arena' | 'open'; sky: 'night' | 'day' | 'sunset'; killZ: number; ball: boolean; ballAsset?: string; mode: GameModeId; rules: Rules; }
+export interface MapInfo { base: 'arena' | 'open'; sky: 'night' | 'day' | 'sunset'; killZ: number; ball: boolean; ballAsset?: string; mode: GameModeId; rules: Rules; twists?: Record<string, number>; freeBoost?: boolean; }
 export const DEFAULT_MAP: MapInfo = { base: 'arena', sky: 'night', killZ: -3000, ball: true, mode: 'default', rules: DEFAULT_RULES };
 
 export const PIECE_KINDS: { kind: PieceKind; name: string; w: number; l: number; h: number; help: string }[] = [
@@ -99,6 +109,7 @@ export const PIECE_KINDS: { kind: PieceKind; name: string; w: number; l: number;
   { kind: 'pillar', name: 'Pillar', w: 300, l: 300, h: 1200, help: 'A round column: an obstacle to weave past. Make it wide and flat for a round platform.' },
   { kind: 'wall', name: 'Wall', w: 1600, l: 120, h: 500, help: 'A thin upright slab for barriers, chicanes and guard rails.' },
   { kind: 'sphere', name: 'Dome', w: 800, l: 800, h: 400, help: 'A smooth round bump. Lower the height for a gentle mound.' },
+  { kind: 'road', name: 'Road', w: 1000, l: 100, h: 60, help: 'A smooth track that follows a line of points and leans into corners. Draw one in the Rings & Races build mode.' },
 ];
 export const ZONE_KINDS: { kind: ZoneKind; name: string; color: string; w: number; l: number; h: number; help: string }[] = [
   { kind: 'start', name: 'Start', color: '#4ade80', w: 200, l: 200, h: 150, help: 'Cars spawn here, facing the arrow.' },
@@ -138,12 +149,44 @@ function shell(o: number[], inner: [number, number][], outer: [number, number][]
   if (!closed) for (const i of [0, n - 1]) quad(o, at(inner[i], 0), at(inner[i], 1), at(outer[i], 1), at(outer[i], 0));
 }
 
+/** A road's centre line, sampled: position, direction, and its sideways and upwards vectors with the lean in corners. */
+export function roadFrames(p: Piece): { c: V; t: V; side: V; up: V }[] {
+  const P0 = p.points ?? [], n = P0.length, segs = p.closed ? n : n - 1, c: V[] = [];
+  const get = (i: number) => (p.closed ? P0[((i % n) + n) % n] : P0[Math.max(0, Math.min(n - 1, i))]);
+  for (let i = 0; i < segs; i++) {
+    const [a, b, d, e] = [get(i - 1), get(i), get(i + 1), get(i + 2)], len = Math.hypot(d[0] - b[0], d[1] - b[1], d[2] - b[2]), steps = Math.max(1, Math.min(60, Math.ceil(len / 150)));
+    for (let k = 0; k < steps; k++) { const u = k / steps; c.push([0, 1, 2].map((q) => 0.5 * (2 * b[q] + (d[q] - a[q]) * u + (2 * a[q] - 5 * b[q] + 4 * d[q] - e[q]) * u * u + (3 * b[q] - a[q] - 3 * d[q] + e[q]) * u * u * u)) as V); }
+  }
+  if (!p.closed && n) c.push([...P0[n - 1]] as V);
+  const m = c.length, near = (i: number) => (p.closed ? ((i % m) + m) % m : Math.max(0, Math.min(m - 1, i)));
+  const t = c.map((_, i) => { const a = c[near(i - 1)], b = c[near(i + 1)], v = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], l = Math.hypot(...v) || 1; return v.map((x) => x / l) as V; });
+  const bend = c.map((_, i) => { const a = t[near(i - 1)], b = t[near(i + 1)], d = Math.atan2(a[0] * b[1] - a[1] * b[0], a[0] * b[0] + a[1] * b[1]), l = Math.hypot(c[near(i + 1)][0] - c[near(i - 1)][0], c[near(i + 1)][1] - c[near(i - 1)][1]) || 1; return Math.max(-1, Math.min(1, (d / l) * 1800)); });
+  return c.map((q, i) => {
+    let b = 0; for (let k = -4; k <= 4; k++) b += bend[near(i + k)] / 9;
+    if (!p.closed) b *= Math.min(1, Math.min(i, m - 1 - i) / 6); // level at both ends, so it joins other pieces
+    const a = (b * (p.bank ?? 20) * Math.PI) / 180, l = Math.hypot(t[i][0], t[i][1]) || 1, r: V = [t[i][1] / l, -t[i][0] / l, 0];
+    const side: V = [r[0] * Math.cos(a), r[1] * Math.cos(a), Math.sin(a)], d = t[i], up: V = [side[1] * d[2] - side[2] * d[1], side[2] * d[0] - side[0] * d[2], side[0] * d[1] - side[1] * d[0]], ul = Math.hypot(...up) || 1;
+    return { c: q, t: d, side, up: up.map((x) => x / ul) as V };
+  });
+}
+
 /** Triangles around the base centre (0,0,0), z from 0 up, before rotation. */
 export function localTriangles(p: Piece): number[] {
   const o: number[] = [];
   const hw = p.w / 2, hl = p.l / 2, h = p.h;
   switch (p.kind) {
     case 'mesh': return o; // supplied by the asset store
+    case 'road': {
+      const f = roadFrames(p), n = f.length, at = (i: number, s: number, u: number): V => { const q = f[i % n]; return [0, 1, 2].map((k) => q.c[k] + q.side[k] * s + q.up[k] * u) as V; };
+      const bar = (s0: number, s1: number, u0: number, u1: number) => {
+        for (let i = 0; i < (p.closed ? n : n - 1); i++) { const j = i + 1;
+          quad(o, at(i, s0, u1), at(i, s1, u1), at(j, s1, u1), at(j, s0, u1)); quad(o, at(i, s1, u0), at(i, s0, u0), at(j, s0, u0), at(j, s1, u0));
+          quad(o, at(i, s0, u0), at(i, s0, u1), at(j, s0, u1), at(j, s0, u0)); quad(o, at(i, s1, u1), at(i, s1, u0), at(j, s1, u0), at(j, s1, u1)); }
+        if (!p.closed) for (const [i, a, b] of [[0, s1, s0], [n - 1, s0, s1]]) quad(o, at(i, a, u0), at(i, b, u0), at(i, b, u1), at(i, a, u1));
+      };
+      bar(-hw, hw, -h, 0); if (p.rails) { bar(-hw - 40, -hw, -h, 90); bar(hw, hw + 40, -h, 90); }
+      return o;
+    }
     case 'ramp': case 'kicker': {
       const a: V = [-hw, -hl, 0], b: V = [hw, -hl, 0], c: V = [hw, hl, 0], d: V = [-hw, hl, 0], e: V = [-hw, hl, h], f: V = [hw, hl, h];
       quad(o, a, b, f, e); quad(o, d, c, b, a); quad(o, c, d, e, f); tri(o, a, e, d); tri(o, b, c, f);
@@ -277,7 +320,7 @@ export function inZone(z: Zone, x: number, y: number, h: number, pad = 0) {
 }
 
 const num = (v: unknown, lo: number, hi: number, d = 0) => { const n = Number(v); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : d; };
-const turn = (v: unknown) => ((num(v, -36000, 36000) % 360) + 360) % 360;
+const turn = (v: unknown) => { const a = num(v, -36000, 36000); return a >= 0 && a < 360 ? a : ((a % 360) + 360) % 360; };
 const color = (c: unknown) => (typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c) ? c : undefined);
 export const MAP_LIMIT = 18000;
 
@@ -291,6 +334,12 @@ export function clampPiece(p: Partial<Piece>): Piece {
   const c = color(p.color); if (c) out.color = c;
   if (kind === 'mesh') out.asset = String(p.asset ?? '').slice(0, 80);
   if (p.ghost) out.ghost = true;
+  if (p.lava) out.lava = true;
+  if (kind === 'road') {
+    const lim = MAP_LIMIT * 2, pts = (Array.isArray(p.points) ? p.points : []).slice(0, 200).filter((q) => Array.isArray(q)).map((q) => [0, 1, 2].map((i) => num(q[i], -lim, lim)));
+    out.points = pts.length > 1 ? pts : [[0, -1500, 0], [0, 0, 0], [700, 1300, 200]];
+    out.bank = num(p.bank, 0, 60, 20); if (p.rails) out.rails = true; if (p.closed) out.closed = true;
+  }
   if (p.move) {
     const m = p.move;
     out.move = { dx: num(m.dx, -8000, 8000), dy: num(m.dy, -8000, 8000), dz: num(m.dz, -8000, 8000), period: num(m.period, 0, 120), phase: num(m.phase, 0, 1),
@@ -303,6 +352,7 @@ export function clampBall(b: Partial<BallProps> | undefined): BallProps {
   const out: BallProps = { radius: r2(num(b?.radius, 15, 500, d.radius)), mass: r2(num(b?.mass, 0.5, 5000, d.mass)), bounce: r2(num(b?.bounce, 0, 1.5, d.bounce)), friction: r2(num(b?.friction, 0, 5, d.friction)),
     drag: r2(num(b?.drag, 0, 0.99, d.drag)), maxSpeed: r2(num(b?.maxSpeed, 100, 20000, d.maxSpeed)), hit: r2(num(b?.hit, 0, 20, d.hit)), gravity: r2(num(b?.gravity, -3, 5, d.gravity)) };
   const c = color(b?.color); if (c) out.color = c;
+  if (b?.seeker) out.seeker = true;
   if (b?.asset) out.asset = String(b.asset).slice(0, 80);
   return out;
 }
@@ -314,7 +364,8 @@ export function clampZone(z: Partial<Zone>): Zone {
   if (k.kind === 'boost') out.power = num(z.power, 0, 100, 100);
   if (k.kind === 'launch') { out.power = num(z.power, 0, 6000, 1800); out.angle = num(z.angle, -90, 90, 45); }
   if (k.kind === 'teleport') out.target = String(z.target ?? '').slice(0, 40);
-  if (k.kind === 'goal') out.team = z.team === 1 ? 1 : 0;
+  if (k.kind === 'goal') { out.team = z.team === 1 ? 1 : 0; const n = Math.round(num(z.worth, 1, 100, 1)); if (n > 1) out.worth = n; }
+  if ((k.kind === 'checkpoint' || k.kind === 'finish') && z.fly) out.fly = true;
   if (k.kind === 'ball') { out.ball = clampBall(z.ball); out.w = out.l = out.h = out.ball.radius * 2; if (z.hover) out.hover = true; }
   if (k.kind === 'ballspawn') {
     out.ball = clampBall(z.ball); out.target = String(z.target ?? '').slice(0, 40); out.every = num(z.every, 0, 600, 0); out.max = Math.round(num(z.max, 1, 16, 3));
@@ -322,15 +373,29 @@ export function clampZone(z: Partial<Zone>): Zone {
   }
   return out;
 }
+/** "Rocket car soccer, but...": one bent rule each. Values are stored in the map and work in matches too. */
+export const TWISTS: { id: string; name: string; label: string; unit: string; min: number; max: number; step: number; def: number; help: string }[] = [
+  { id: 'seeker', name: 'the ball hunts for the goal', label: 'Seeker ball', unit: '', min: 1, max: 1, step: 1, def: 1, help: 'Touch the ball and it curves towards the other goal, faster every time. Block it to send it back.' },
+  { id: 'powers', name: 'everyone has power-ups', label: 'Power-ups', unit: 's between', min: 2, max: 60, step: 1, def: 8, help: 'Every car gets a random power, bots too: punch, freeze, magnet, grapple, twister and more. Middle mouse or G uses it.' },
+  { id: 'faster', name: 'the ball gets faster every hit', label: 'Faster every hit', unit: '% per hit', min: 1, max: 50, step: 1, def: 8, help: 'Each touch adds speed. It calms down after a goal.' },
+  { id: 'grow', name: 'the ball grows every hit', label: 'Growing ball', unit: '% per hit', min: 1, max: 50, step: 1, def: 6, help: 'Each touch makes the ball bigger, up to three times its size.' },
+  { id: 'freeze', name: 'the ball freezes in mid-air', label: 'Freezing ball', unit: 's between', min: 3, max: 60, step: 1, def: 10, help: 'Every so often the ball stops dead for 2 seconds, then carries on.' },
+  { id: 'gravity', name: 'gravity keeps changing', label: 'Changing gravity', unit: 's between', min: 3, max: 60, step: 1, def: 10, help: 'Switches between normal, moon and heavy gravity.' },
+  { id: 'shove', name: 'the ball has a mind of its own', label: 'Moody ball', unit: 's between', min: 2, max: 60, step: 1, def: 6, help: 'The ball darts off in a random direction now and then.' },
+  { id: 'swap', name: 'everyone swaps places', label: 'Swap places', unit: 's between', min: 3, max: 60, step: 1, def: 12, help: 'All cars trade places, speed included. Needs at least one bot.' },
+  { id: 'dark', name: 'you can only see the ball', label: 'Pitch black', unit: '', min: 1, max: 1, step: 1, def: 1, help: 'Everything goes dark except the ball and your own car.' },
+  { id: 'size', name: 'the cars are the wrong size', label: 'Car size', unit: '× size', min: 0.5, max: 2, step: 0.1, def: 0.5, help: 'Every car is scaled, hitbox included. 0.5 is half size, 2 is double.' },
+];
 export function clampRules(r: Partial<Rules> | undefined): Rules {
   const d = DEFAULT_RULES, int = (v: unknown, lo: number, hi: number, x: number) => Math.round(num(v, lo, hi, x));
   return { role: r?.role === 'hide' ? 'hide' : 'seek', hiders: int(r?.hiders, 1, 7, d.hiders), hideTime: int(r?.hideTime, 3, 120, d.hideTime), roundTime: int(r?.roundTime, 10, 1800, d.roundTime),
-    game: r?.game === 'survive' || r?.game === 'goals' ? r.game : 'coins' };
+    game: r?.game === 'survive' || r?.game === 'goals' || r?.game === 'sumo' ? r.game : 'coins', rivals: int(r?.rivals, 1, 7, d.rivals) };
 }
 /** `zones`: maps made before modes existed count as time trials when they have a finish line. */
 export function clampMap(m: Partial<MapInfo> | undefined, zones: { kind?: string }[] = []): MapInfo {
   const mode = GAME_MODES.some((g) => g.id === m?.mode) ? m!.mode! : zones.some((z) => z.kind === 'finish') ? 'trials' : 'default';
-  return { mode, rules: clampRules(m?.rules), base: m?.base === 'open' ? 'open' : 'arena', sky: m?.sky === 'day' || m?.sky === 'sunset' ? m.sky : 'night',
+  const twists: Record<string, number> = {}; for (const t of TWISTS) if (m?.twists && Number.isFinite(Number(m.twists[t.id])) && t.id in m.twists) twists[t.id] = num(m.twists[t.id], t.min, t.max, t.def);
+  return { mode, rules: clampRules(m?.rules), ...(Object.keys(twists).length ? { twists } : {}), ...(m?.freeBoost ? { freeBoost: true } : {}), base: m?.base === 'open' ? 'open' : 'arena', sky: m?.sky === 'day' || m?.sky === 'sunset' ? m.sky : 'night',
     killZ: num(m?.killZ, -MAP_LIMIT, MAP_LIMIT, -3000), ball: m?.ball !== false,
     ...(m?.ballAsset ? { ballAsset: String(m.ballAsset).slice(0, 80) } : {}) };
 }

@@ -9,7 +9,7 @@ export interface CourseApi {
   /** Put extra ball i in play at pos with vel, or take it out (pos null). */
   setExtra(i: number, pos: number[] | null, vel: number[]): void;
   message(text: string): void;
-  goal(team: number, ball?: number): void;
+  goal(team: number, ball?: number, worth?: number): void;
   enter(zone: string, carId: number): void;
 }
 const NOWHERE: Zone = { kind: 'start', name: '', x: 0, y: 0, z: 100, rot: 90, w: 0, l: 0, h: 0 }; // open world without a Start
@@ -49,6 +49,9 @@ export class Course {
     this.slots = ballSlots(zones);
   }
 
+  /** Is this car touching something it mustn't? Set by the game when the map has lava. */
+  touching: ((c: CarState) => boolean) | null = null;
+
   get timed() { return this.hasFinish && (this.map.mode === 'default' || this.map.mode === 'trials'); }
 
   /** A car standing at a zone, facing its arrow. */
@@ -74,7 +77,9 @@ export class Course {
   respawn(car: CarState, api: CourseApi) {
     const z = this.last ?? this.starts[0] ?? (this.map.base === 'open' ? { ...NOWHERE } : null);
     if (!z) return false;
-    api.setCar({ ...Course.carAt(car, z), boost: 100 });
+    const at = Course.carAt(car, z);
+    if (z.fly) { const [fx, fy] = at.body.rot; at.onGround = false; at.body.pos = [z.x, z.y, z.z + z.h / 2]; at.body.vel = [fx * 1100, fy * 1100, 250]; } // still flying
+    api.setCar({ ...at, boost: 100 });
     return true;
   }
 
@@ -87,7 +92,7 @@ export class Course {
     }
     for (const car of cur.cars) {
       if (car.isDemoed) continue;
-      if (car.body.pos[2] < this.map.killZ) { this.respawn(car, api); continue; }
+      if (car.body.pos[2] < this.map.killZ || this.touching?.(car)) { if (!this.respawn(car, api)) api.setCar(Course.carAt(car, { ...NOWHERE, y: -2000 })); return; }
       for (let i = 0; i < this.zones.length; i++) {
         const z = this.zones[i], [x, y, h] = car.body.pos, key = `${i}:${car.id}`;
         const now = inZone(z, x, y, h, 30), was = this.inside.get(key) ?? false;
@@ -166,7 +171,7 @@ export class Course {
       const key = `${i}:ball${k}`, now = inZone(z, x, y, h), was = this.inside.get(key) ?? false;
       this.inside.set(key, now);
       if (!now || was) continue;
-      if (z.kind === 'goal') { api.goal(z.team!, k); return; }
+      if (z.kind === 'goal') { api.goal(z.team!, k, z.worth ?? 1); return; }
       if (k < 0) api.setBall([...pos], launchVel(z)); else api.setExtra(k, [...pos], launchVel(z));
       return;
     }

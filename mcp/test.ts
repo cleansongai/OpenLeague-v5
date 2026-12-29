@@ -1,0 +1,27 @@
+// Talks to the server the way an AI app and another program would.
+import { spawn } from 'node:child_process';
+import { request } from 'node:http';
+import { mkdtemp, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+let fails = 0; const check = (ok: boolean, msg: string) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${msg}`); if (!ok) fails++; };
+const dir = await mkdtemp(join(tmpdir(), 'ol-')), file = join(dir, 'm.olmod'), port = 18787;
+const start = () => { const p = spawn(process.execPath, ['--experimental-strip-types', '--no-warnings', new URL('./server.ts', import.meta.url).pathname, '--file', file, '--port', String(port)], { stdio: ['pipe', 'pipe', 'pipe'] }); let buf = '', id = 0; const wait = new Map<number, (v: any) => void>(), bad: string[] = [];
+  p.stdout.on('data', (d) => { buf += d; for (let i; (i = buf.indexOf('\n')) >= 0; buf = buf.slice(i + 1)) { try { const m = JSON.parse(buf.slice(0, i)); wait.get(m.id)?.(m); } catch { bad.push(buf.slice(0, i)); } } });
+  const ready = new Promise<void>((ok) => p.stderr.on('data', (d) => { if (/game: http/.test(String(d))) ok(); })), ask = (method: string, params: unknown = {}) => new Promise<any>((ok) => { wait.set(++id, ok); p.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`); });
+  return { p, ready, ask, bad, tool: async (name: string, a = {}) => { const r = (await ask('tools/call', { name, arguments: a })).result; return { text: r.content[0].text as string, err: !!r.isError }; }, stop: () => new Promise((ok) => { p.on('exit', ok); p.stdin.end(); }) }; };
+const web = (method: string, path: string, headers: Record<string, string> = {}, body?: string) => new Promise<{ code: number; text: string }>((ok) => { const q = request({ host: '127.0.0.1', port, method, path, headers: { host: `127.0.0.1:${port}`, ...headers } }, (r) => { let t = ''; r.on('data', (d) => (t += d)); r.on('end', () => ok({ code: r.statusCode!, text: t })); }); q.end(body); });
+const J = { 'content-type': 'application/json' };
+let s = start(); await s.ready;
+const init = (await s.ask('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } })).result; check(init.serverInfo.name === 'openleague' && init.protocolVersion === '2025-06-18', 'MCP handshake'); s.p.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
+const tools = (await s.ask('tools/list')).result.tools; check(tools.length > 25 && tools.every((t: any) => /^[a-z_]+$/.test(t.name) && t.description && t.inputSchema.type === 'object'), `${tools.length} tools listed`);
+const a = await s.tool('ring_run', { count: 12, from: 1200, to: 600 }), b = await s.tool('describe_map'), m = JSON.parse(b.text); check(!a.err && m.pieces.filter((p: any) => p.kind === 'ring').length === 12 && m.map.mode === 'trials', `"${a.text}"`);
+check((await s.tool('check_map')).text === 'No problems found.', 'and it passes the map check');
+const e = await s.tool('pitch', { sport: 'golf' }); check(e.err && /basketball/.test(e.text), `a wrong value comes back as a clear error: ${e.text.slice(0, 60)}...`);
+await s.tool('twist', { id: 'faster', value: 12 }); await s.tool('undo'); check(!JSON.parse((await s.tool('describe_map')).text).map.twists, 'undo takes the last change back');
+check((await s.tool('picture')).err, 'asking for a picture without a page open explains what to do'); check((await s.tool('save_map', { path: join(dir, 'x.sh') })).err, 'only .olmod files can be written'); check((await s.tool('export_text')).text.startsWith('OLMOD1:'), 'text export'); check((await s.ask('nope')).error?.code === -32601, 'unknown methods are refused');
+const h = await web('POST', '/api/building', J, '{"cols":2,"rows":2}'); check(h.code === 200 && JSON.parse(h.text).ok, `HTTP API: ${JSON.parse(h.text).result}`);
+check((await web('POST', '/api/clear', { ...J, origin: 'https://evil.example' }, '{}')).code === 403 && (await web('POST', '/api/clear', { ...J, host: 'evil.example' }, '{}')).code === 403 && (await web('POST', '/api/clear', { 'content-type': 'text/plain' }, '{}')).code === 415 && (await web('POST', '/live/map', J, '{}')).code === 403, 'other websites are kept out');
+check((await web('GET', '/../mcp/server.ts')).code === 404 && (await web('GET', '/%2e%2e/%2e%2e/README.md')).code === 404, 'only the game files are served'); const page = await web('GET', '/'); check(page.code === 200 && page.text.includes('openleague-live'), 'the game page is served with its key');
+await s.stop(); check((await stat(file)).size > 500 && !s.bad.length, 'the map is on disk and stdout held nothing but MCP'); s = start(); await s.ready; const again = JSON.parse((await s.tool('describe_map')).text); check(again.zones.some((z: any) => z.kind === 'hide'), 'a restart picks up where it left off'); await s.stop();
+console.log(fails ? `MCP TEST FAILED (${fails})` : 'MCP TEST PASS'); process.exit(fails ? 1 : 0);

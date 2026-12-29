@@ -6,14 +6,14 @@ export interface Actions {
   throttle: number; steer: number; pitch: number; yaw: number; roll: number;
   jump: boolean; boost: boolean; slide: boolean; // slide = powerslide on ground, air roll in the air
   ballCamToggle: boolean; reset: boolean; kickoff: boolean; pause: boolean; help: boolean;
-  scrubBack: boolean; scrubFwd: boolean; bot: boolean; unlimited: boolean; pop: boolean; prediction: boolean;
+  scrubBack: boolean; scrubFwd: boolean; bot: boolean; unlimited: boolean; pop: boolean; prediction: boolean; power: boolean;
 }
 
 export const DEFAULT_KEYS: Record<string, string[]> = {
   forward: ['KeyW', 'ArrowUp'], back: ['KeyS', 'ArrowDown'], left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'],
   rollLeft: ['KeyQ'], rollRight: ['KeyE'], jump: ['Mouse2'], boost: ['Mouse0'], slide: ['ShiftLeft', 'ShiftRight'],
   ballCam: ['Space', 'KeyC'], reset: ['KeyR'], kickoff: ['KeyT'], pause: ['KeyP'], help: ['KeyH', 'Slash'],
-  scrubBack: ['BracketLeft', 'Comma'], scrubFwd: ['BracketRight', 'Period'], bot: ['KeyN'], unlimited: ['KeyU'], pop: ['KeyF'], prediction: ['KeyV'],
+  scrubBack: ['BracketLeft', 'Comma'], scrubFwd: ['BracketRight', 'Period'], bot: ['KeyN'], unlimited: ['KeyU'], pop: ['KeyF'], prediction: ['KeyV'], power: ['Mouse1', 'KeyG'],
 };
 export let KEYS = { ...DEFAULT_KEYS };
 
@@ -24,7 +24,7 @@ export function applyBindings(overrides: Partial<Record<string, string>>) {
 }
 
 // Standard gamepad mapping (https://w3c.github.io/gamepad/#remapping)
-const PAD = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, BACK: 8, START: 9, DPAD_L: 14, DPAD_R: 15 };
+const PAD = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, BACK: 8, START: 9, R3: 11, DPAD_L: 14, DPAD_R: 15 };
 const DEADZONE = 0.12;
 
 export class Controls {
@@ -80,7 +80,7 @@ export class Controls {
     let slide = this.key(k.slide);
     const btn = { ballCam: this.key(k.ballCam), reset: this.key(k.reset), kickoff: this.key(k.kickoff), pause: this.key(k.pause),
       help: this.key(k.help), scrubBack: this.key(k.scrubBack), scrubFwd: this.key(k.scrubFwd), bot: this.key(k.bot),
-      unlimited: this.key(k.unlimited), pop: this.key(k.pop), prediction: this.key(k.prediction) };
+      unlimited: this.key(k.unlimited), pop: this.key(k.pop), prediction: this.key(k.prediction), power: this.key(k.power) };
     this.tapped.clear();
 
     const pads = typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : [];
@@ -99,7 +99,7 @@ export class Controls {
       if (b(PAD.RB)) roll = 1;
       jump ||= b(PAD.A); boost ||= b(PAD.B); slide ||= b(PAD.X);
       btn.ballCam ||= b(PAD.Y); btn.reset ||= b(PAD.BACK); btn.pause ||= b(PAD.START);
-      btn.scrubBack ||= b(PAD.DPAD_L); btn.scrubFwd ||= b(PAD.DPAD_R);
+      btn.power ||= b(PAD.R3); btn.scrubBack ||= b(PAD.DPAD_L); btn.scrubFwd ||= b(PAD.DPAD_R);
     }
 
     // Air roll: while "slide" is held, left/right rolls instead of yawing (like the default bindings)
@@ -111,7 +111,7 @@ export class Controls {
       ballCamToggle: this.edge('ballCam', btn.ballCam), reset: this.edge('reset', btn.reset),
       kickoff: this.edge('kickoff', btn.kickoff), pause: this.edge('pause', btn.pause), help: this.edge('help', btn.help),
       scrubBack: btn.scrubBack, scrubFwd: btn.scrubFwd, bot: this.edge('bot', btn.bot),
-      unlimited: this.edge('unlimited', btn.unlimited), pop: this.edge('pop', btn.pop), prediction: this.edge('prediction', btn.prediction),
+      unlimited: this.edge('unlimited', btn.unlimited), pop: this.edge('pop', btn.pop), prediction: this.edge('prediction', btn.prediction), power: this.edge('power', btn.power),
     };
   }
 }
