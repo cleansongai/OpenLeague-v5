@@ -10,7 +10,8 @@ import { Menu, type Change } from './menu.ts';
 import { saveSettings, keyLabel, hitboxOf, BODIES, DEFAULT_SETTINGS, type Settings, type CarStyle } from './settings.ts';
 import { Hud } from './hud.ts';
 import { Bot, predictBall, type BallPath } from './bots.ts';
-import { pieceTriangles, orientedTriangles, isMoving, motionOf, ballSlots, ballHome, GAME_MODES } from './pieces.ts';
+import { pieceTriangles, orientedTriangles, isMoving, motionOf, ballSlots, ballHome, mainBall, GAME_MODES } from './pieces.ts';
+import { ballConfig } from './mainball.ts';
 import { Course, fmtTime, type CourseApi } from './course.ts';
 import type { Nav } from './nav.ts';
 import { HideSeek, MiniGame, Sumo, SUMO_BUMP, type Round, type RoundApi } from './rounds.ts';
@@ -50,6 +51,7 @@ export class Game {
   private last = 0;
   private time = 0;
   private kickoffSeed = 1;
+  private lastPhysics: Record<string, number | undefined> = {};
   private score = [0, 0];
   private goalResetAt = -1;
   private boostPrev = new Map<number, number>();
@@ -93,7 +95,7 @@ export class Game {
   private menu: Menu;
 
   constructor(private sim: OpenLeagueSim, private canvas: HTMLCanvasElement, hudRoot: HTMLElement, menuRoot: HTMLElement, settings: Settings) {
-    this.settings = settings;
+    this.settings = settings; this.lastPhysics = { ...settings.creative.physics } as Record<string, number | undefined>;
     applyBindings(settings.keys);
     this.controls = new Controls(canvas);
     recoverMap(this.settings.creative); // a lesson was cut off last time
@@ -141,7 +143,7 @@ export class Game {
 
   // ---------------- arena setup ----------------
   private physics() {
-    const c = this.settings.creative.physics;
+    const c = { ...this.settings.creative.physics, ...ballConfig(this.main) };
     // Freeplay's unlimited boost is a convenience on top of whatever physics the creative mod sets
     // (timed courses always use real boost, so best times are comparable)
     const timed = this.settings.creative.zones.some((z) => z.kind === 'finish');
@@ -167,6 +169,9 @@ export class Game {
   private get gameMode() { return this.settings.mode === 'match' ? 'default' : this.settings.creative.map.mode; }
   private get hasRounds() { return this.gameMode === 'hide' || this.gameMode === 'mini'; }
   private get openWorld() { return this.settings.creative.map.base === 'open'; }
+  /** Four walls and two goals, built in or taken apart: bots know what to do here. */
+  private get pitch() { return !this.openWorld || !!this.settings.creative.map.pitch; }
+  private get main() { return mainBall(this.settings.creative.zones, this.settings.creative.map); }
   private get mapHasBall() { return this.settings.creative.map.ball || this.settings.mode === 'match'; } // a match needs its ball
   private get needsPredictor() { return this.mapHasBall && (this.settings.prediction || this.settings.mode === 'match' || (this.settings.bot && !this.hasRounds)); }
 
@@ -224,18 +229,19 @@ export class Game {
       this.score = [0, 0];
       this.clock = s.matchMinutes * 60 * TICK_RATE;
       this.overtime = false; this.overtimeTicks = 0; this.finished = false;
-    } else if (s.bot && !this.openWorld && this.mapHasBall && !this.hasRounds) addBot(1, 0);
+    } else if (s.bot && this.pitch && this.mapHasBall && !this.hasRounds) addBot(1, 0);
     this.world?.setBallRadius(this.arena.getConfig().ballRadius);
     this.world?.setMap(s.creative.pieces, s.creative.zones, { ...s.creative.map, ball: this.mapHasBall });
     this.world?.setExtraBalls(ballSlots(s.creative.zones).map((q) => s.creative.zones[q.zone].ball!));
-    this.cam.walls = !this.openWorld;
+    this.cam.walls = this.pitch;
+    if (this.openWorld) for (const m of this.cars.values()) if (m.bot) { const d = m.team ? -1 : 1, opp = this.goalOf(m.team, [0, d * 5200]), own = this.goalOf(1 - m.team, [0, -d * 5120]); m.bot.goals = opp && own ? { opp: [opp[0], opp[1], 0], own: [own[0], own[1], 0] } : null; }
     this.touch = new Touch(s.creative.pieces, assetTriangles);
-    this.course = s.creative.zones.length || this.openWorld || this.touch.any ? new Course(s.creative.zones, s.creative.map, this.playerId, this.loadBest()) : null;
+    this.course = s.creative.zones.some((z) => !z.main) || this.openWorld || this.touch.any ? new Course(s.creative.zones, s.creative.map, this.playerId, this.loadBest()) : null;
     if (this.course && this.touch.any) this.course.touching = (c) => this.touch!.hit(c, this.cars.get(c.id)!.hitbox, Number(this.cur.tick));
     this.twists = s.creative.map.twists ? new Twists(s.creative.map.twists, this.arena.getConfig(), this.mapHasBall, (Date.now() & 0xffff) + 1) : null;
     this.powers = s.creative.map.twists?.powers ? new Powers(s.creative.map.twists.powers, this.mapHasBall, this.playerId, (Date.now() & 0xffff) + 3) : null;
-    this.seekers.clear(); for (const e of this.keepers.values()) e.practice.arena.destroy(); this.keepers.clear(); if (s.creative.map.twists?.seeker && this.mapHasBall) this.seekers.set(-1, new Homing());
-    this.hunters.clear(); if (s.creative.map.twists?.hunter && this.mapHasBall) this.hunters.set(-1, new Hunter());
+    this.seekers.clear(); for (const e of this.keepers.values()) e.practice.arena.destroy(); this.keepers.clear(); if ((s.creative.map.twists?.seeker || this.main?.ball!.seeker === true) && this.mapHasBall) this.seekers.set(-1, new Homing());
+    this.hunters.clear(); if ((s.creative.map.twists?.hunter || this.main?.ball!.seeker === 'player') && this.mapHasBall) this.hunters.set(-1, new Hunter());
     ballSlots(s.creative.zones).forEach((q, i) => { const k = s.creative.zones[q.zone].ball!.seeker; if (k === 'player') this.hunters.set(i, new Hunter(true)); else if (k) this.seekers.set(i, new Homing()); });
     if (s.creative.map.twists?.dark) this.world?.goDark();
     if (this.course) this.course.onBest = (t) => this.saveBest(t);
@@ -276,7 +282,7 @@ export class Game {
     return best ?? (this.openWorld ? null : [0, team === 0 ? 5300 : -5300, 150]);
   };
   private guards(id: number) {
-    const h = this.seekers.get(-1), c = h && !this.openWorld && this.cur.cars.find((q) => q.id === id); if (!h || !c) return null;
+    const h = this.seekers.get(-1), c = h && this.pitch && this.cur.cars.find((q) => q.id === id); if (!h || !c) return null;
     let e = this.keepers.get(id);
     if (!e) { // its own hidden arena to rehearse saves in, with the same map, physics and car
       const m = this.cars.get(id)!, arena = this.buildArena(false), mates = this.cur.cars.filter((q) => q.team === c.team), bots = mates.filter((q) => q.id !== this.playerId);
@@ -394,7 +400,7 @@ export class Game {
   private scoreGoal(team: number, ball = -1, worth = 1) {
     this.goals++;
     if (this.round?.goal(worth)) { // the clock keeps running: just put that ball back
-      if (ball >= 0) this.course?.sendHome(ball, this.courseApi); else if (this.openWorld) this.resetBall(); else this.courseApi.setBall([0, 0, 95], [0, 0, -1]);
+      if (ball >= 0) this.course?.sendHome(ball, this.courseApi); else if (this.openWorld || this.main) this.resetBall(); else this.courseApi.setBall([0, 0, 95], [0, 0, -1]);
       this.hud.toast('Goal!', 900); return;
     }
     if (this.goalResetAt >= 0) return;
@@ -418,8 +424,9 @@ export class Game {
     if (this.course) {
       this.cur = this.arena.getState(); this.course.restart(this.cur, this.courseApi); this.ghostRun = [];
       const s = this.course.starts[0];
-      if (this.openWorld && this.mapHasBall) { const r = ((s?.rot ?? 90) * Math.PI) / 180; this.arena.setBall({ ...this.arena.getState().ball, pos: [(s?.x ?? 0) + Math.cos(r) * 1200, (s?.y ?? 0) + Math.sin(r) * 1200, (s?.z ?? 0) + 400], vel: [0, 0, -1], angVel: [0, 0, 0] }); }
+      if (this.openWorld && this.mapHasBall && !this.pitch && !this.main) { const r = ((s?.rot ?? 90) * Math.PI) / 180; this.arena.setBall({ ...this.arena.getState().ball, pos: [(s?.x ?? 0) + Math.cos(r) * 1200, (s?.y ?? 0) + Math.sin(r) * 1200, (s?.z ?? 0) + 400], vel: [0, 0, -1], angVel: [0, 0, 0] }); }
     }
+    const b = this.main; if (b && (b.x || b.y || b.z || b.hover || b.ball!.radius !== 91.25 || !this.pitch)) this.arena.setBall({ ...this.arena.getState().ball, pos: ballHome(b), vel: [0, 0, b.hover ? 0 : -1], angVel: [0, 0, 0] });
     this.twists?.reset(this.twistApi); this.powers?.reset(); for (const h of this.seekers.values()) h.reset(); for (const h of this.hunters.values()) h.reset(); for (const e of this.keepers.values()) e.k.reset();
     this.goalResetAt = -1;
     this.countdown = this.settings.mode === 'match' ? COUNTDOWN_TICKS : 0;
@@ -474,6 +481,8 @@ export class Game {
     if (what === 'camera') { this.cam.settings = s.camera; this.resize(); }
     if (what === 'keys') applyBindings(s.keys);
     if (what === 'physics') {
+      const m = this.main, p = s.creative.physics as Record<string, number | undefined>, was = this.lastPhysics; this.lastPhysics = { ...p }; // a slider that was just moved also applies to a main ball that was edited on the map
+      if (m) for (const [k, f] of [['ballRadius', 'radius'], ['ballMass', 'mass'], ['ballDrag', 'drag'], ['ballMaxSpeed', 'maxSpeed'], ['ballHitForceScale', 'hit']] as const) if (p[k] !== was[k] && p[k] !== undefined) m.ball![f] = p[k]!;
       // live: keeps cars and ball where they are
       this.arena.setConfig({ ...this.sim.defaultConfig(this.openWorld ? Mode.Void : Mode.Soccar), ...this.physics() });
       if (this.needsPredictor) this.predictor.setConfig({ ...this.sim.defaultConfig(this.openWorld ? Mode.Void : Mode.Soccar), ...this.physics() });
@@ -694,6 +703,8 @@ export class Game {
 
   // ---------------- extras ----------------
   private resetBall() {
+    const m = this.main; if (m) { this.courseApi.setBall(ballHome(m), [0, 0, m.hover ? 0 : -1]); return; }
+    if (this.pitch) { this.courseApi.setBall([0, 0, 95], [0, 0, -1]); return; }
     const s = this.course?.starts[0], me = this.cur.cars.find((c) => c.id === this.playerId), at = s ? [s.x, s.y, s.z] : me ? [...me.body.pos] : [0, 0, 0], r = ((s?.rot ?? 90) * Math.PI) / 180;
     this.courseApi.setBall([at[0] + Math.cos(r) * 1200, at[1] + Math.sin(r) * 1200, at[2] + 400], [0, 0, -1]);
   }

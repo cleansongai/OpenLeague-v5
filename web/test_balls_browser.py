@@ -47,7 +47,7 @@ with sync_playwright() as p:
     page.click(sel + "button[data-zone=ball]"); page.wait_for_timeout(400)
     page.select_option(sel + "select[data-f=preset]", "beach"); page.wait_for_timeout(300)
     page.fill(sel + "input[data-f='ball.bounce']", "0.9"); page.keyboard.press("Enter"); page.wait_for_timeout(300)
-    z = ev(f"{C}.zones[0]"); check(z["ball"]["mass"] == 8 and z["ball"]["bounce"] == 0.9 and z["w"] == 320, f"beach-ball preset, then own bounce ({z['ball']})")
+    z = ev(f"{C}.zones[1]"); check(z["ball"]["mass"] == 8 and z["ball"]["bounce"] == 0.9 and z["w"] == 320, f"beach-ball preset, then own bounce ({z['ball']})")
     page.set_input_files(sel + "input[data-ballmodel=sel]", str(crate)); page.wait_for_timeout(1000)
     page.screenshot(path=str(SHOTS / "b2-ball-inspector.png"))
     r = ev(f"(async () => {{ const T = await import('three'); const n = {G}.editor.node(); const b = new T.Box3().setFromObject(n), s = b.getSize(new T.Vector3()), c = b.getCenter(new T.Vector3()); return [s.x, s.y, s.z, c.y - n.position.y]; }})()")
@@ -56,8 +56,8 @@ with sync_playwright() as p:
     page.click(sel + "button[data-zone=trigger]"); page.wait_for_timeout(300); page.fill(sel + "input[data-f=name]", "door"); page.keyboard.press("Enter"); page.wait_for_timeout(300)
     page.click(sel + "button[data-zone=ballspawn]"); page.wait_for_timeout(300); page.select_option(sel + "select[data-f=target]", "door"); page.wait_for_timeout(300)
     page.fill(sel + "input[data-f=power]", "1500"); page.keyboard.press("Enter"); page.wait_for_timeout(300); page.screenshot(path=str(SHOTS / "b3-spawner.png"))
-    ev(f"(() => {{ const z = {C}.zones; Object.assign(z[0], {{ x: 1200, y: -1500, z: 0 }}); Object.assign(z[1], {{ x: 0, y: -1500, z: 0, rot: 0 }}); Object.assign(z[2], {{ x: 0, y: 1500, z: 0, rot: 0 }}); {G}.editor.sel = {{ type: 'zone', index: 1 }}; {G}.editor.refresh(); {G}.editor.panel(); }})()"); page.wait_for_timeout(200)
-    page.fill(sel + "input[data-f=name]", "gate A"); page.keyboard.press("Enter"); page.wait_for_timeout(300); check(ev(f"{C}.zones[2].target") == "gate A", "renaming a zone keeps the spawner linked to it")
+    ev(f"(() => {{ const z = {C}.zones; Object.assign(z[1], {{ x: 1200, y: -1500, z: 0 }}); Object.assign(z[2], {{ x: 0, y: -1500, z: 0, rot: 0 }}); Object.assign(z[3], {{ x: 0, y: 1500, z: 0, rot: 0 }}); {G}.editor.sel = {{ type: 'zone', index: 2 }}; {G}.editor.refresh(); {G}.editor.panel(); }})()"); page.wait_for_timeout(200)
+    page.fill(sel + "input[data-f=name]", "gate A"); page.keyboard.press("Enter"); page.wait_for_timeout(300); check(ev(f"{C}.zones[3].target") == "gate A", "renaming a zone keeps the spawner linked to it")
     # main ball model
     page.keyboard.press("Escape"); page.focus("#view"); ev(f"(() => {{ const e = {G}.editor; e.sel = null; e.panel(); }})()"); page.wait_for_timeout(200)
     aid = ev(f"{C}.assets[0].id"); page.select_option(sel + "select[data-map=ballAsset]", aid); page.wait_for_timeout(300)
@@ -69,7 +69,7 @@ with sync_playwright() as p:
     # clear buttons
     page.keyboard.press("Tab"); page.wait_for_timeout(900); page.click(sel + "button[data-add=block]"); page.wait_for_timeout(300); ev(f"(() => {{ const e = {G}.editor; e.sel = null; e.panel(); }})()"); page.wait_for_timeout(200)
     page.hover(sel + "button[data-wipe=all]"); page.wait_for_timeout(150); page.screenshot(path=str(SHOTS / "b5-clear.png"))
-    cnt = lambda: ev(f"[{C}.pieces.length, {C}.zones.length, {C}.assets.length, {C}.map.ball]"); full = cnt()
+    cnt = lambda: ev(f"[{C}.pieces.length, {C}.zones.filter(z => !z.main).length, {C}.assets.length, {C}.map.ball]"); full = cnt()
     def wipe(w): page.click(f"{sel}button[data-wipe={w}]"); page.wait_for_timeout(300); r = cnt(); page.focus("#view"); page.keyboard.press("Control+z"); page.wait_for_timeout(300); return r, cnt() == full
     a, u1 = wipe("balls"); c_, u2 = wipe("objects"); d, u3 = wipe("all")
     check(full == [1, 3, 1, True] and a == [1, 1, 1, False] and u1, f"All balls: {full} -> {a}, undo works"); check(c_ == [0, 2, 1, True] and u2, f"All objects: -> {c_}, undo works"); check(d == [0, 0, 0, False] and u3, f"Everything: -> {d}, undo works")

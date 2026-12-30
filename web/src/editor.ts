@@ -13,6 +13,8 @@ import { BUILD_MODES, COMMANDS, problems, run, type BuildMode, type Command, typ
 import { BALL_PRESETS, GAME_MODES, ballSlots, clampMap, clampPiece, clampZone, MAX_BALLS, PIECE_KINDS, ZONE_KINDS, zoneStyle, type Move, type Piece, type PieceKind, type Rules, type Zone, type ZoneKind } from './pieces.ts';
 import { ACCEPT, hydrate, importFile } from './assets.ts';
 import { BUILDER_ICONS, CATEGORIES, drawing, layPart, loadParts, makePart, middle, partPicture, saveParts, shift, TOOL_ICONS, ZONE_ICONS, type Part } from './inventory.ts';
+import { STADIUM_PARTS } from './stadium.ts';
+import { dropUsualBall, syncBall } from './mainball.ts';
 import { mirrorEdit, mirrorPiece, mirrorZone, MIRRORS, type MirrorMode } from './mirror.ts';
 
 const count = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -52,7 +54,8 @@ export class Editor {
   private root: HTMLElement; private canvas: HTMLCanvasElement; private world: World; private host: EditorHost;
   /** The selected object. With several selected it's the last one, and `group` has them all. */
   private one: Sel | null = null; private group: Sel[] = [];
-  private get sel() { return this.one; } private set sel(s: Sel | null) { this.one = s; this.group = []; }
+  private get sel() { return this.one; } private set sel(s: Sel | null) { this.one = s; this.group = []; this.wall = null; }
+  private wall: { x: number; y: number } | null = null; // where the built-in stadium was clicked
   private tool: Tool = null; private brush = '#3b82f6';
   private mirror: MirrorMode | null = null; private lastMirror: MirrorMode | null = null; private quiet = false; private planes = new THREE.Group(); private twins: THREE.Object3D[] = [];
   private pivot = new THREE.Object3D(); private pivotAt: V3 = [0, 0, 0]; private groupDrag: GroupDrag | null = null;
@@ -195,7 +198,7 @@ export class Editor {
     }
     if (['gates', 'obstacles'].includes(cmd.id) && this.sel?.type === 'piece' && (this.item() as Piece).kind === 'road') raw.piece = this.sel.index;
     this.quiet = !['ring', 'hoop'].includes(cmd.id); // whole builds have their own idea of symmetry
-    try { let msg = ''; this.edit(() => { msg = run(this.c as unknown as Draft, cmd.id, raw, { assets: assetTriangles }); this.sel = null; this.report = null; }); this.host.toast(msg, 3000); if (empty && this.c.pieces.length) this.overview(); }
+    try { let msg = ''; this.edit(() => { msg = run(this.c as unknown as Draft, cmd.id, raw, { assets: assetTriangles }); this.sel = null; this.report = null; }); this.host.toast(msg, 3000); if (empty && this.c.pieces.length && cmd.id !== 'take_apart') this.overview(); }
     catch (e) { this.host.toast((e as Error).message, 5000); }
     this.quiet = false;
   }
@@ -258,7 +261,7 @@ export class Editor {
   }
   close() {
     this.arm = null; this.endDrag(false);
-    this.active = false; this.root.hidden = true; this.tip.hidden = true; document.body.classList.remove('editing'); this.keys.clear(); this.look = null; this.endPan();
+    this.active = false; dropUsualBall(this.c); this.host.save(); this.root.hidden = true; this.tip.hidden = true; document.body.classList.remove('editing'); this.keys.clear(); this.look = null; this.endPan();
     this.gizmo?.detach(); this.setOutline(); this.planes.visible = false; this.clearTwins(); this.box = null; this.boxEl.hidden = true; this.hovered = null;
   }
   /** Tooltip beside the button: a drawing of the shape, what it's for and its starting size. */
@@ -327,7 +330,7 @@ export class Editor {
   // ---------------- data ----------------
   private snapshot() { const { pieces, zones, map, assets } = this.c; return JSON.stringify({ pieces, zones, map, assets }); }
   get midAction() { return !!this.road || !!this.drag || !!this.groupDrag || !!this.gizmo?.dragging; }
-  private edit(f: () => void) { const b = this.snapshot(); f(); this.record(b); this.refresh(); this.panel(); this.attach(); }
+  private edit(f: () => void) { const b = this.snapshot(); f(); syncBall(this.c); this.record(b); this.refresh(); this.panel(); this.attach(); }
   private record(before: string) {
     if (before === this.snapshot()) return;
     if (this.mirror && !this.quiet) {
@@ -343,7 +346,7 @@ export class Editor {
     const s = from.pop(); if (!s) { this.host.toast('Nothing to ' + (from === this.undoStack ? 'undo' : 'redo')); return; }
     to.push(this.snapshot()); Object.assign(this.c, JSON.parse(s)); this.sel = null; this.host.save(); this.refresh(); this.panel(); this.attach();
   }
-  refresh() { this.report = null; this.gizmo?.detach(); const c = this.c; this.world.setMap(c.pieces, c.zones, c.map, true); }
+  refresh() { syncBall(this.c); this.report = null; this.gizmo?.detach(); const c = this.c; this.world.setMap(c.pieces, c.zones, c.map, true); }
   private at(s: Sel | null): Piece | Zone | null { return s ? (s.type === 'piece' ? this.c.pieces[s.index] : this.c.zones[s.index]) ?? null : null; }
   private item() { return this.at(this.sel); }
   private members(): Sel[] { return this.group.length ? this.group : this.sel ? [this.sel] : []; }
@@ -395,8 +398,13 @@ export class Editor {
     if (add) { if (found.length) this.toggle(found[0]); return; }
     // Clicking the same spot again steps through what's behind
     const i = this.group.length ? -1 : found.findIndex((f) => this.sel && f.type === this.sel.type && f.index === this.sel.index);
-    this.sel = found.length ? found[(i + 1) % found.length] : null; this.panel(); this.attach();
+    const had = !!this.sel || !!this.wall; this.sel = found.length ? found[(i + 1) % found.length] : null;
+    if (!found.length && !had && this.c.map.base === 'arena' && this.surfaceAt(x, y, null)) this.wall = { x, y };
+    this.panel(); this.attach();
   }
+
+  /** Swap the built-in stadium for its parts and pick the one that was clicked. */
+  private takeApart() { const w = this.wall; this.command(COMMANDS.find((q) => q.id === 'take_apart')!); this.sel = null; if (w) this.pick(w.x, w.y); }
 
   // ---------------- several at once ----------------
   private select(list: Sel[]) { this.sel = list[list.length - 1] ?? null; if (list.length > 1) this.group = list; this.panel(); this.attach(); }
@@ -629,7 +637,7 @@ export class Editor {
   }
   private remove() {
     const m = this.members(); if (!m.length) return; const gone = (t: Sel['type']) => new Set(m.filter((s) => s.type === t).map((s) => s.index)), p = gone('piece'), z = gone('zone');
-    this.edit(() => { this.c.pieces = this.c.pieces.filter((_, i) => !p.has(i)); this.c.zones = this.c.zones.filter((_, i) => !z.has(i)); this.sel = null; });
+    this.edit(() => { if (this.c.zones.some((q, i) => q.main && z.has(i))) this.c.map.ball = false; this.c.pieces = this.c.pieces.filter((_, i) => !p.has(i)); this.c.zones = this.c.zones.filter((_, i) => !z.has(i)); this.sel = null; });
   }
   private duplicate() {
     const it = this.item(); if (!it || !this.sel) return;
@@ -637,7 +645,7 @@ export class Editor {
     this.edit(() => {
       const copy = structuredClone(it); copy.x += 200; copy.y += 200;
       if (this.sel!.type === 'piece') { this.c.pieces.push(copy as Piece); this.sel = { type: 'piece', index: this.c.pieces.length - 1 }; }
-      else { const z = copy as Zone; if (z.order) z.order = Math.max(...this.c.zones.map((q) => q.order ?? 0)) + 1; z.name = `${zoneStyle(z.kind).name} ${this.c.zones.length + 1}`; this.c.zones.push(z); this.sel = { type: 'zone', index: this.c.zones.length - 1 }; }
+      else { const z = copy as Zone; delete z.main; if (z.order) z.order = Math.max(...this.c.zones.map((q) => q.order ?? 0)) + 1; z.name = `${zoneStyle(z.kind).name} ${this.c.zones.length + 1}`; this.c.zones.push(z); this.sel = { type: 'zone', index: this.c.zones.length - 1 }; }
     });
   }
   private focusSel() { const n = this.node(); if (!n) return; const b = new THREE.Box3().setFromObject(n), r = Math.max(400, b.getSize(new THREE.Vector3()).length()); this.cam.position.copy(b.getCenter(new THREE.Vector3())).addScaledVector(this.dir(), -r * 1.1); }
@@ -676,7 +684,7 @@ export class Editor {
     try {
       const { ref } = await importFile(f.name, new Uint8Array(await f.arrayBuffer())), c = this.c;
       if (target && !c.zones.includes(target)) return; // deleted or undone while it was loading
-      this.edit(() => { if (!c.assets.some((a) => a.id === ref.id)) c.assets.push(ref); if (target) target.ball!.asset = ref.id; else c.map.ballAsset = ref.id; });
+      this.edit(() => { if (!c.assets.some((a) => a.id === ref.id)) c.assets.push(ref); if (target) target.ball!.asset = ref.id; else { c.map.ballAsset = ref.id; const m = c.zones.find((z) => z.main); if (m) m.ball!.asset = ref.id; } });
       this.host.toast(`${main ? 'The main ball' : target!.name} now looks like ${ref.name}`, 3000);
     } catch (e) { this.host.toast(`Import failed: ${(e as Error).message}`, 6000); }
   }
@@ -695,6 +703,13 @@ export class Editor {
     } catch (e) { this.busy = ''; this.panel(); this.host.toast(`Import failed: ${(e as Error).message}`, 6000); }
   }
 
+  private setWorld(to: string) {
+    const c = this.c; if (to === 'pitch') { if (c.map.base === 'arena') this.takeApart(); else this.edit(() => { c.map.base = 'arena'; delete c.map.pitch; run(c as unknown as Draft, 'take_apart'); }); return; }
+    this.edit(() => { // the parts, the pads and the goals that came with them make way for the built-in ones
+      if (c.map.pitch) { c.pieces = c.pieces.filter((p) => p.kind !== 'stadium'); c.zones = c.zones.filter((z) => !(z.kind === 'boost' && /^Boost \d+$/.test(z.name)) && !(z.kind === 'goal' && /^(Blue|Orange) goal$/.test(z.name))); }
+      delete c.map.pitch; c.map.base = to === 'open' ? 'open' : 'arena'; this.sel = null;
+    });
+  }
   /** Another copy of a 3D file that's already in the map. */
   private addAssetPiece(id: string) {
     const c = this.c, used = c.pieces.find((p) => p.asset === id), s = assetTriangles(id)?.size, p = this.dropPoint(); if (!used && !s) { this.host.toast('That file is still loading'); return; }
@@ -771,6 +786,7 @@ export class Editor {
     else if (d.asset) this.addAssetPiece(d.asset);
     else if (d.act === 'draw') { this.build = 'rings'; this.openTools.add('road'); this.startRoad(); }
     else if (d.act === 'ground') this.ground();
+    else if (d.act === 'apart') this.takeApart();
     else if (d.act === 'save-part') this.savePart();
     else if (d.turn) this.nudge([0, 0, 0], Number(d.turn));
     else if (d.act === 'play') this.host.play();
@@ -794,6 +810,8 @@ export class Editor {
     if (d.twist || d.twistval) { const id = (d.twist ?? d.twistval)!, q = COMMANDS.find((k) => k.id === `twist_${id}`)!, v = this.root.querySelector(`[data-twistval="${id}"]`) as HTMLInputElement | null, on = this.root.querySelector(`[data-twist="${id}"]`) as HTMLInputElement; this.args(q).value = Number(v?.value ?? 1); if (d.twistval && !on.checked) return; this.edit(() => { run(this.c as unknown as Draft, q.id, { on: on.checked, value: Number(v?.value ?? 1) }); }); return; }
     if (d.rule) { this.edit(() => { const m = this.c.map as unknown as { rules: Record<string, unknown> }; m.rules[d.rule!] = t.type === 'number' ? Number(t.value) : t.value; this.c.map.rules = clampMap(this.c.map).rules; }); return; }
     if ('template' in d) { const m = BUILT_IN_MAPS[Number(t.value)]; if (t.value && m) { this.quiet = true; this.edit(() => { const k = structuredClone(m); Object.assign(this.c, { map: k.map, pieces: k.pieces, zones: k.zones, name: k.name }); this.report = null; this.c.scriptOn = false; this.sel = null; }); this.quiet = false; this.overview(); this.host.toast(`${m.name} loaded. Ctrl+Z brings your map back.`, 3500); } return; }
+    if (d.map === 'base') { this.setWorld(t.value); return; }
+    if (d.map === 'ballAsset') { const m = this.c.zones.find((z) => z.main); if (m) { this.edit(() => { if (t.value) m.ball!.asset = t.value; else delete m.ball!.asset; }); return; } }
     if (d.map) { this.edit(() => { const m = this.c.map as unknown as Record<string, unknown>; m[d.map!] = t.type === 'checkbox' ? t.checked : t.type === 'number' ? Number(t.value) : t.value; }); return; }
     if (!d.f || !this.sel) return;
     this.edit(() => {
@@ -827,7 +845,7 @@ export class Editor {
       ${gm.id === 'hide' ? `<label><span>Player</span><select data-rule="role"><option value="seek"${r.role === 'seek' ? ' selected' : ''}>Seeks</option><option value="hide"${r.role === 'hide' ? ' selected' : ''}>Hides</option></select></label>${rn('hiders', 'Hiders (1-7)', 1)}${rn('hideTime', 'Time to hide (s)', 5)}${rn('roundTime', 'Round time (s)', 10)}` : ''}
       ${gm.id === 'mini' ? `<label><span>Game</span><select data-rule="game">${MINI_GAMES.map((m) => `<option value="${m.id}"${m.id === r.game ? ' selected' : ''}>${m.name}</option>`).join('')}</select></label>${r.game === 'survive' ? '' : rn('roundTime', 'Round time (s)', 10)}${r.game === 'sumo' ? rn('rivals', 'Bots (1-7)', 1) : ''}` : ''}</div>
       <p${missing ? ' class="warn"' : ''}>${missing ?? gm.needs}</p><h3>Map</h3><div class="grid2">
-      <label><span>World</span><select data-map="base"><option value="arena"${c.map.base === 'arena' ? ' selected' : ''}>Stadium</option><option value="open"${c.map.base === 'open' ? ' selected' : ''}>Open world</option></select></label>
+      <label><span>World</span><select data-map="base"><option value="arena"${c.map.base === 'arena' ? ' selected' : ''}>Stadium</option><option value="pitch"${c.map.pitch ? ' selected' : ''}>Stadium, in parts</option><option value="open"${c.map.base === 'open' && !c.map.pitch ? ' selected' : ''}>Open world</option></select></label>
       <label><span>Sky</span><select data-map="sky">${['night', 'day', 'sunset'].map((s) => `<option${s === c.map.sky ? ' selected' : ''}>${s}</option>`).join('')}</select></label>
       <label><span>Reset below</span><input type="number" data-map="killZ" step="100" value="${c.map.killZ}"></label>
       <label class="tick"><input type="checkbox" data-map="ball"${c.map.ball ? ' checked' : ''}><span>Main ball</span></label><label class="tick"><input type="checkbox" data-map="freeBoost"${c.map.freeBoost ? ' checked' : ''}><span>Unlimited boost</span></label></div>
@@ -839,12 +857,13 @@ export class Editor {
         <button data-wipe="objects" data-tip="Removes every shape, imported model and gameplay zone. Balls stay.">All objects</button>
         <button data-wipe="all" class="danger" data-tip="Removes objects, balls and imported files. World and sky stay as they are.">Everything</button></div>
 `;
+    if (this.wall) ins = '<h3>Built-in stadium</h3><p>This stadium comes in one piece. Take it apart to change it: the floor, ceiling, walls, corners, goals and boost pads each become something you can move, resize, paint or delete.</p><button data-act="apart" class="go">Take it apart</button><p>It plays the same, bots and matches included. Ctrl+Z puts it back. The ball can be changed either way: just click it.</p>';
     if (this.group.length) {
       const ps = this.group.filter((m) => m.type === 'piece').map((m) => this.at(m) as Piece);
       ins = `<h3>${this.group.length} things selected</h3><p>Move, turn, copy or paint them as one. Shift+click adds or drops one.</p><div class="chips"><button data-turn="-90">Turn left</button><button data-turn="90">Turn right</button></div>
         ${ps.length ? `<div class="grid2"><label><span>Colour all</span><input type="color" data-g="color" value="${ps.find((p) => p.color)?.color ?? '#d9dfe8'}"></label><label class="tick"><input type="checkbox" data-g="lava"${ps.every((p) => p.lava) ? ' checked' : ''}><span>Lava</span></label></div>` : ''}`;
     } else if (it && this.sel?.type === 'piece') {
-      const p = it as Piece, m = p.move, name = p.kind === 'mesh' ? c.assets.find((a) => a.id === p.asset)?.name ?? '3D model' : PIECE_KINDS.find((k) => k.kind === p.kind)!.name;
+      const p = it as Piece, m = p.move, name = p.kind === 'mesh' ? c.assets.find((a) => a.id === p.asset)?.name ?? '3D model' : p.kind === 'stadium' ? STADIUM_PARTS[p.part!].name : PIECE_KINDS.find((k) => k.kind === p.kind)!.name;
       ins = `<h3>${esc(name)}</h3><div class="grid3">${n('x', 'X', p.x, 50)}${n('y', 'Y', p.y, 50)}${n('z', 'Height', p.z, 50)}${n('rot', 'Turn°', p.rot, 5)}${n('pitch', 'Pitch°', p.pitch, 5)}${n('roll', 'Roll°', p.roll, 5)}${n('w', 'Width', p.w, 50)}${n('l', 'Length', p.l, 50)}${n('h', 'Tall', p.h, 50)}</div>
         <div class="grid2">${p.kind !== 'mesh' ? `<label><span>Colour</span><input type="color" data-f="color" value="${p.color ?? '#d9dfe8'}"></label>` : ''}<label class="tick"><input type="checkbox" data-f="ghost"${p.ghost ? ' checked' : ''}><span>No collision</span></label><label class="tick"><input type="checkbox" data-f="lava"${p.lava ? ' checked' : ''}><span>Lava</span></label>${p.kind === 'road' ? `<label class="tick"><input type="checkbox" data-f="rails"${p.rails ? ' checked' : ''}><span>Side rails</span></label><label class="tick"><input type="checkbox" data-f="closed"${p.closed ? ' checked' : ''}><span>Loop</span></label>${n('bank', 'Lean°', p.bank ?? 20, 5)}` : ''}</div>${p.lava ? '<p>Touching lava sends you back, or knocks you out in Sumo and Survive.</p>' : ''}
         <button data-act="motion"${on(!!m)}>${m ? 'Moving piece: on' : 'Make it move'}</button>
@@ -852,9 +871,9 @@ export class Editor {
           <label><span>Spin axis</span><select data-f="move.axis">${[['z', 'Up'], ['x', 'Side'], ['y', 'Forward']].map(([v, l]) => `<option value="${v}"${m.axis === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label></div>` : ''}`;
     } else if (it) {
       const z = it as Zone, k = zoneStyle(z.kind), size = z.kind !== 'ball', b = z.ball;
-      ins = `<h3 style="color:${k.color}">${k.name}</h3><p>${k.help}</p><label><span>Name</span><input data-f="name" maxlength="40" value="${esc(z.name)}"></label>
+      ins = `<h3 style="color:${k.color}">${z.main ? 'Main ball' : k.name}</h3><p>${z.main ? 'The ball for kickoffs, matches and bots.' : k.help}</p><label><span>Name</span><input data-f="name" maxlength="40" value="${esc(z.name)}"></label>
         <div class="grid3">${n('x', 'X', z.x, 50)}${n('y', 'Y', z.y, 50)}${n('z', 'Height', z.z, 50)}${size ? n('w', 'Width', z.w, 50) + n('l', 'Depth', z.l, 50) + n('h', 'Tall', z.h, 50) + n('rot', 'Facing°', z.rot, 5) : ''}
-        ${z.kind === 'checkpoint' ? n('order', 'Number', z.order!, 1) : ''}${z.kind === 'launch' ? n('power', 'Speed', z.power!, 50) + n('angle', 'Angle°', z.angle!, 5) : ''}${z.kind === 'boost' ? n('power', 'Amount', z.power!, 1) : ''}</div>
+        ${z.kind === 'checkpoint' ? n('order', 'Number', z.order!, 1) : ''}${z.kind === 'launch' ? n('power', 'Speed', z.power!, 50) + n('angle', 'Angle°', z.angle!, 5) : ''}${z.kind === 'boost' ? n('power', 'Amount', z.power!, 1) + n('every', 'Recharge s', z.every ?? 4, 1) : ''}</div>
         ${z.kind === 'teleport' ? `<label><span>Comes out at</span><select data-f="target"><option value="">choose a zone</option>${c.zones.filter((q) => q !== z).map((q) => `<option${q.name === z.target ? ' selected' : ''}>${esc(q.name)}</option>`).join('')}</select></label>` : ''}
         ${z.kind === 'goal' ? `<label><span>Scores for</span><select data-f="team" data-num="1"><option value="0"${z.team ? '' : ' selected'}>Blue</option><option value="1"${z.team ? ' selected' : ''}>Orange</option></select></label>${n('worth', 'Points', z.worth ?? 1, 1)}` : ''}${z.kind === 'checkpoint' || z.kind === 'finish' ? `<label class="tick"><input type="checkbox" data-f="fly"${z.fly ? ' checked' : ''}><span>In the air: come back flying</span></label>` : ''}
         ${z.kind === 'ballspawn' ? `<label><span>Spawns when a car enters</span><select data-f="target"><option value="">this spawner's own area</option>${c.zones.filter((q) => q !== z && !isBall(q) && q.kind !== 'start').map((q) => `<option${q.name === z.target ? ' selected' : ''}>${esc(q.name)}</option>`).join('')}</select></label>
@@ -882,7 +901,7 @@ export class Editor {
       + (this.tool === 'erase' ? '<div><span>Click things to remove them</span></div>' : '')
       + (this.mirror ? `<div role="group" aria-label="Mirror"><span>Mirror</span>${MIRRORS.map((m) => `<button data-mirror="${m.id}"${on(this.mirror === m.id)} aria-pressed="${this.mirror === m.id}" data-tip="${m.help}">${m.name}</button>`).join('')}</div>` : ''));
     const add = $('.ed-add'); add.hidden = !bm; add.innerHTML = bm ? `<div class="head" style="--m:${bm.color}"><h3>${bm.name}</h3><button data-build="free" aria-label="Close ${bm.name}">Close</button></div>${this.tools(bm.id)}` : ''; add.scrollTop = sideTop;
-    const side = $('.ed-ins'); side.hidden = !it && !this.mapOpen; side.innerHTML = side.hidden ? '' : ins; side.scrollTop = insTop; if (saving) { const k = $('.keep') as HTMLDetailsElement | null; if (k) k.open = true; }
+    const side = $('.ed-ins'); side.hidden = !it && !this.mapOpen && !this.wall; side.innerHTML = side.hidden ? '' : ins; side.scrollTop = insTop; if (saving) { const k = $('.keep') as HTMLDetailsElement | null; if (k) k.open = true; }
     const tile = (attr: string, pic: string, name: string, color = '') => `<button class="tile" ${attr}${color ? ` style="--c:${color}"` : ''}><span class="pic">${pic}</span><span>${name}</span></button>`;
     const inside = (id: string) => {
       const g = CATEGORIES.find((q) => q.id === id)!;

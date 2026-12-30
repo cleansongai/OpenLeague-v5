@@ -62,16 +62,13 @@ function zoneObject(z: Zone, editing: boolean): THREE.Group {
     const disc = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 14, 28), gold), rim = new THREE.Mesh(new THREE.TorusGeometry(r, 7, 8, 28), gold); disc.rotation.z = Math.PI / 2; rim.rotation.y = Math.PI / 2; disc.position.y = rim.position.y = z.h * 0.55; g.add(disc, rim);
   }
   if (editing) {
-    const m = new THREE.Mesh(box, glass(0.16)); m.position.y = z.h / 2; g.add(m, edges);
+    const m = new THREE.Mesh(box, glass(z.kind === 'boost' ? 0.05 : 0.16)); m.position.y = z.h / 2; g.add(m, edges); if (z.kind === 'boost') { (edges.material as THREE.LineBasicMaterial).transparent = true; (edges.material as THREE.LineBasicMaterial).opacity = 0.35; boostPad(g, z); }
     if (!['boost', 'kill', 'trigger', 'goal', 'ballspawn', 'coin', 'hide'].includes(z.kind)) arrow(g, z, c);
     return g;
   }
   if (['start', 'trigger', 'ballspawn', 'hide', 'coin'].includes(z.kind)) return g;
   if (z.kind === 'kill') { const m = new THREE.Mesh(box, glass(0.12)); m.position.y = z.h / 2; g.add(m); return g; }
-  if (z.kind === 'boost') {
-    const r = Math.min(z.w, z.l) * 0.28, orb = new THREE.Mesh(new THREE.SphereGeometry(r, 20, 14), new THREE.MeshStandardMaterial({ color: 0xffd27a, emissive: 0xff8a00, emissiveIntensity: 1.1, transparent: true, opacity: 0.9 }));
-    orb.position.y = z.h / 2; orb.name = 'orb'; g.add(orb); return g;
-  }
+  if (z.kind === 'boost') { boostPad(g, z); return g; }
   if (z.kind === 'launch') {
     const pad = new THREE.Mesh(new THREE.BoxGeometry(z.l, 6, z.w), new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.5 })); pad.position.y = 4; g.add(pad); arrow(g, z, new THREE.Color('#ffffff')); return g;
   }
@@ -86,6 +83,12 @@ function zoneObject(z: Zone, editing: boolean): THREE.Group {
   const bar = new THREE.Mesh(new THREE.BoxGeometry(t, t, z.w + t), mat); bar.position.y = z.h; g.add(bar);
   const sheet = new THREE.Mesh(new THREE.PlaneGeometry(z.w, z.h), glass(z.kind === 'teleport' ? 0.4 : 0.1)); sheet.rotation.y = Math.PI / 2; sheet.position.y = z.h / 2; sheet.name = 'sheet'; g.add(sheet);
   return g;
+}
+/** A ring on the ground with a glowing orb over it: a big one for a full tank. */
+function boostPad(g: THREE.Group, z: Zone) {
+  const big = z.power! >= 50, mat = () => new THREE.MeshStandardMaterial({ color: 0xffd27a, emissive: 0xff8a00, emissiveIntensity: 1.1, transparent: true, opacity: 0.9 });
+  const r = Math.min(z.w, z.l), orb = new THREE.Mesh(new THREE.SphereGeometry(big ? Math.min(z.h, r) * 0.28 : r * 0.12, 20, 14), mat()), ring = new THREE.Mesh(new THREE.TorusGeometry(r * 0.3, r * 0.035, 8, 32), mat());
+  orb.position.y = z.h * (big ? 0.5 : 0.25); orb.name = 'orb'; ring.rotation.x = Math.PI / 2; ring.position.y = 6; g.add(orb, ring);
 }
 function arrow(g: THREE.Group, z: Zone, color: THREE.Color) {
   const shoots = z.kind === 'launch' || z.kind === 'ballspawn', a = shoots ? (z.angle! * Math.PI) / 180 : 0, len = shoots ? 150 + z.power! * 0.15 : Math.max(120, Math.min(z.l, 400));
@@ -107,6 +110,8 @@ export class MapView {
   private skyMat: THREE.ShaderMaterial;
   private scene: THREE.Scene; private hemi: THREE.HemisphereLight; private sun: THREE.DirectionalLight;
   open = false; shadows = false;
+  /** Painted lines for the stadium's floor. */
+  pitchTexture: THREE.Texture | null = null;
 
   constructor(scene: THREE.Scene, hemi: THREE.HemisphereLight, sun: THREE.DirectionalLight) {
     this.scene = scene; this.hemi = hemi; this.sun = sun;
@@ -121,7 +126,7 @@ export class MapView {
 
   set(pieces: Piece[], zones: Zone[], map: MapInfo, editing: boolean) {
     this.clear();
-    this.zones = zones; this.open = map.base === 'open'; this.shadows = this.open || pieces.length > 0;
+    this.zones = zones; this.open = map.base === 'open' && !map.pitch; this.shadows = this.open || pieces.length > 0;
     this.sky.visible = true;
     const s = SKIES[map.sky]; (['top', 'mid', 'low'] as const).forEach((k) => this.skyMat.uniforms[k].value.set(s[k]));
     const fog = this.scene.fog as THREE.Fog; fog.color.set(s.fog); fog.near = this.open ? 14000 : 9000; fog.far = this.open ? 45000 : 20000;
@@ -133,6 +138,7 @@ export class MapView {
         const src = p.asset ? assetObject(p.asset) : null;
         if (src) { const o = src.clone(true), size = o.userData.size ?? new THREE.Box3().setFromObject(src).getSize(new THREE.Vector3()); src.userData.size = size; o.scale.set(p.w / (size.x || 1), p.h / (size.y || 1), p.l / (size.z || 1)); node.add(o); }
         else node.add(new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(p.w, p.h, p.l)), new THREE.LineBasicMaterial({ color: 0xf87171 }))); // file not loaded
+      } else if (p.kind === 'stadium') { node.add(this.stadiumPart(p, editing));
       } else {
         const m = new THREE.Mesh(geometryFor(p), gridMaterial(p.color ?? (p.lava ? '#ff5a1f' : DEFAULT_COLOR[p.kind])));
         if (p.lava) { const mt = m.material as THREE.MeshStandardMaterial; mt.emissive.set(p.kind === 'ring' ? p.color ?? '#ff5a1f' : '#ff3d00'); mt.emissiveIntensity = p.kind === 'ring' ? 0.35 : 0.7; } m.castShadow = m.receiveShadow = true; m.userData.own = true;
@@ -144,6 +150,13 @@ export class MapView {
     });
     zones.forEach((z, index) => { const node = zoneObject(z, editing); toThree(z.x, z.y, z.z, node.position); node.rotation.y = (-z.rot * Math.PI) / 180; node.traverse((n) => { if (!(n as THREE.Mesh).isMesh || !z.ball?.asset || n.parent === node) n.userData.own = true; }); this.add(node, 'zone', index); });
     this.group.updateMatrixWorld(true);
+  }
+  /** Looks like the built-in stadium: painted floor, see-through walls. While editing, walls only show from the inside. */
+  private stadiumPart(p: Piece, editing: boolean) {
+    const g = geometryFor(p), floor = p.part === 'floor' && !p.color && !p.lava, pos = g.getAttribute('position'); let mat: THREE.MeshStandardMaterial;
+    if (floor) { const uv = new Float32Array(pos.count * 2); for (let i = 0; i < pos.count; i++) { uv[i * 2] = pos.getX(i) / p.w + 0.5; uv[i * 2 + 1] = 0.5 - (pos.getZ(i) / p.l) * (11980 / 12000); } g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); mat = new THREE.MeshStandardMaterial({ map: this.pitchTexture, roughness: 0.92 }); }
+    else { mat = gridMaterial(p.color ?? (p.lava ? '#ff5a1f' : p.part === 'ceiling' ? '#1a2533' : p.part === 'floor' ? '#1d6b3a' : '#8aa0b8')); if (p.part !== 'floor') { mat.transparent = true; mat.opacity = p.lava ? 0.9 : p.ghost ? 0.15 : p.part === 'side' ? 0.4 : p.part === 'ceiling' ? 0.55 : 0.82; } if (p.lava) { mat.emissive.set('#ff3d00'); mat.emissiveIntensity = 0.7; } }
+    mat.side = editing ? THREE.BackSide : THREE.DoubleSide; /* swapping y and z turned the faces inside out */ const m = new THREE.Mesh(g, mat); m.receiveShadow = p.part === 'floor'; m.userData.own = true; return m;
   }
   private add(obj: THREE.Group, type: 'piece' | 'zone', index: number) { obj.userData.node = { type, index }; this.nodes.push({ obj, type, index }); this.group.add(obj); }
 

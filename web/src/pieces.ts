@@ -5,7 +5,8 @@
 // launchers, teleports, kill volumes, script triggers). Pieces can move: they follow a path and/or spin.
 import type { Motion } from '../sim/openleague-sim.ts';
 
-export type PieceKind = 'block' | 'ramp' | 'kicker' | 'pillar' | 'wall' | 'curve' | 'ring' | 'tube' | 'halfpipe' | 'sphere' | 'road' | 'mesh';
+import { STADIUM_PARTS, stadiumTriangles, type StadiumPart } from './stadium.ts';
+export type PieceKind = 'block' | 'ramp' | 'kicker' | 'pillar' | 'wall' | 'curve' | 'ring' | 'tube' | 'halfpipe' | 'sphere' | 'road' | 'mesh' | 'stadium';
 
 export interface Move {
   dx: number; dy: number; dz: number;  // travel from the resting place (uu), there and back
@@ -22,6 +23,7 @@ export interface Piece {
   w: number; l: number; h: number;     // width (x), length (y), height (z) before rotation
   color?: string;                      // #rrggbb
   asset?: string;                      // kind 'mesh': id of the imported file
+  part?: StadiumPart;                  // kind 'stadium': which part of the arena
   ghost?: boolean;                     // visual only, no collision
   lava?: boolean;                      // touching it sends you back (or knocks you out)
   points?: number[][];                 // road: the line it follows, relative to x, y, z (top surface)
@@ -73,8 +75,9 @@ export interface Zone {
   ball?: BallProps;                    // ball, ballspawn
   fly?: boolean;                       // checkpoint in the air: you come back flying
   worth?: number;                      // goal: points per ball (1 when missing)
+  main?: boolean;                      // ball: this is the main ball (the one matches, bots and the ball cam use)
   hover?: boolean;                     // ball: hangs in place until something hits it
-  every?: number;                      // ballspawn: also spawn on a timer, every N seconds (0 = off)
+  every?: number;                      // ballspawn: also spawn on a timer, every N seconds (0 = off). boost: seconds to recharge (4 when missing)
   max?: number;                        // ballspawn: balls in play at once; the oldest is reused
 }
 
@@ -96,7 +99,7 @@ export const GAME_MODES: { id: GameModeId; name: string; color: string; blurb: s
   { id: 'hide', name: 'Hide and Seek', color: '#a3e635', blurb: 'Hunt down hiding bots, or hide while one hunts you.', needs: 'Works on any map with ground to drive on. Hiding spots tell bots where to go; without them they find their own.' },
   { id: 'mini', name: 'MiniGame', color: '#f472b6', blurb: 'Quick solo challenges: coins, dodging, goal rush.', needs: 'Coins needs Coin zones, Survive needs Ball spawners, Goal rush needs balls and Goals.' },
 ];
-export interface MapInfo { base: 'arena' | 'open'; sky: 'night' | 'day' | 'sunset'; killZ: number; ball: boolean; ballAsset?: string; mode: GameModeId; rules: Rules; twists?: Record<string, number>; freeBoost?: boolean; }
+export interface MapInfo { base: 'arena' | 'open'; sky: 'night' | 'day' | 'sunset'; killZ: number; ball: boolean; ballAsset?: string; pitch?: boolean /* open world holding a taken-apart stadium: bots and matches work */; mode: GameModeId; rules: Rules; twists?: Record<string, number>; freeBoost?: boolean; }
 export const DEFAULT_MAP: MapInfo = { base: 'arena', sky: 'night', killZ: -3000, ball: true, mode: 'default', rules: DEFAULT_RULES };
 
 export const PIECE_KINDS: { kind: PieceKind; name: string; w: number; l: number; h: number; help: string }[] = [
@@ -177,6 +180,7 @@ export function localTriangles(p: Piece): number[] {
   const hw = p.w / 2, hl = p.l / 2, h = p.h;
   switch (p.kind) {
     case 'mesh': return o; // supplied by the asset store
+    case 'stadium': { const s = STADIUM_PARTS[p.part!], k = [p.w / s.w, p.l / s.l, p.h / s.h]; return Array.from(stadiumTriangles(p.part!), (v, i) => v * k[i % 3]); }
     case 'road': {
       const f = roadFrames(p), n = f.length, at = (i: number, s: number, u: number): V => { const q = f[i % n]; return [0, 1, 2].map((k) => q.c[k] + q.side[k] * s + q.up[k] * u) as V; };
       const bar = (s0: number, s1: number, u0: number, u1: number) => {
@@ -326,13 +330,14 @@ const color = (c: unknown) => (typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c
 export const MAP_LIMIT = 18000;
 
 export function clampPiece(p: Partial<Piece>): Piece {
-  const kinds = new Set<string>([...PIECE_KINDS.map((k) => k.kind), 'mesh']);
+  const kinds = new Set<string>([...PIECE_KINDS.map((k) => k.kind), 'mesh', 'stadium']);
   const kind = (kinds.has(String(p.kind)) ? p.kind : 'block') as PieceKind, big = kind === 'mesh' ? 36000 : 12000;
   const out: Piece = {
     kind, x: num(p.x, -MAP_LIMIT, MAP_LIMIT), y: num(p.y, -MAP_LIMIT, MAP_LIMIT), z: num(p.z, -MAP_LIMIT, MAP_LIMIT),
     rot: turn(p.rot), pitch: turn(p.pitch), roll: turn(p.roll), w: num(p.w, 10, big, 100), l: num(p.l, 10, big, 100), h: num(p.h, 10, big, 100),
   };
   const c = color(p.color); if (c) out.color = c;
+  if (kind === 'stadium') out.part = p.part && Object.hasOwn(STADIUM_PARTS, p.part) ? p.part : 'side';
   if (kind === 'mesh') out.asset = String(p.asset ?? '').slice(0, 80);
   if (p.ghost) out.ghost = true;
   if (p.lava) out.lava = true;
@@ -362,12 +367,12 @@ export function clampZone(z: Partial<Zone>): Zone {
   const out: Zone = { kind: k.kind, name: String(z.name ?? k.name).slice(0, 40), x: num(z.x, -MAP_LIMIT, MAP_LIMIT), y: num(z.y, -MAP_LIMIT, MAP_LIMIT), z: num(z.z, -MAP_LIMIT, MAP_LIMIT),
     rot: turn(z.rot), w: num(z.w, 20, 20000, k.w), l: num(z.l, 20, 20000, k.l), h: num(z.h, 20, 20000, k.h) };
   if (k.kind === 'checkpoint') out.order = Math.round(num(z.order, 1, 999, 1));
-  if (k.kind === 'boost') out.power = num(z.power, 0, 100, 100);
+  if (k.kind === 'boost') { out.power = num(z.power, 0, 100, 100); const s = num(z.every, 0.5, 600, 4); if (s !== 4) out.every = s; }
   if (k.kind === 'launch') { out.power = num(z.power, 0, 6000, 1800); out.angle = num(z.angle, -90, 90, 45); }
   if (k.kind === 'teleport') out.target = String(z.target ?? '').slice(0, 40);
   if (k.kind === 'goal') { out.team = z.team === 1 ? 1 : 0; const n = Math.round(num(z.worth, 1, 100, 1)); if (n > 1) out.worth = n; }
   if ((k.kind === 'checkpoint' || k.kind === 'finish') && z.fly) out.fly = true;
-  if (k.kind === 'ball') { out.ball = clampBall(z.ball); out.w = out.l = out.h = out.ball.radius * 2; if (z.hover) out.hover = true; }
+  if (k.kind === 'ball') { out.ball = clampBall(z.ball); out.w = out.l = out.h = out.ball.radius * 2; if (z.hover) out.hover = true; if (z.main) out.main = true; }
   if (k.kind === 'ballspawn') {
     out.ball = clampBall(z.ball); out.target = String(z.target ?? '').slice(0, 40); out.every = num(z.every, 0, 600, 0); out.max = Math.round(num(z.max, 1, 16, 3));
     out.power = num(z.power, 0, 6000, 0); out.angle = num(z.angle, -90, 90, 45);
@@ -402,7 +407,7 @@ export function clampMap(m: Partial<MapInfo> | undefined, zones: { kind?: string
   const mode = GAME_MODES.some((g) => g.id === m?.mode) ? m!.mode! : zones.some((z) => z.kind === 'finish') ? 'trials' : 'default';
   const twists: Record<string, number> = {}; for (const t of TWISTS) if (m?.twists && Number.isFinite(Number(m.twists[t.id])) && t.id in m.twists) twists[t.id] = num(m.twists[t.id], t.min, t.max, t.def);
   if (twists.seeker) delete twists.hunter;
-  return { mode, rules: clampRules(m?.rules), ...(Object.keys(twists).length ? { twists } : {}), ...(m?.freeBoost ? { freeBoost: true } : {}), base: m?.base === 'open' ? 'open' : 'arena', sky: m?.sky === 'day' || m?.sky === 'sunset' ? m.sky : 'night',
+  return { mode, rules: clampRules(m?.rules), ...(Object.keys(twists).length ? { twists } : {}), ...(m?.freeBoost ? { freeBoost: true } : {}), base: m?.base === 'open' ? 'open' : 'arena', ...(m?.base === 'open' && m.pitch ? { pitch: true } : {}), sky: m?.sky === 'day' || m?.sky === 'sunset' ? m.sky : 'night',
     killZ: num(m?.killZ, -MAP_LIMIT, MAP_LIMIT, -3000), ball: m?.ball !== false,
     ...(m?.ballAsset ? { ballAsset: String(m.ballAsset).slice(0, 80) } : {}) };
 }
@@ -410,9 +415,11 @@ export function clampMap(m: Partial<MapInfo> | undefined, zones: { kind?: string
 /** The pool of extra balls a map needs: one per placed ball, `max` per spawner (64 in all). */
 export function ballSlots(zones: Zone[]): { zone: number; spawned: boolean }[] {
   const out: { zone: number; spawned: boolean }[] = [];
-  zones.forEach((z, i) => { if (z.kind === 'ball') out.push({ zone: i, spawned: false }); });
+  zones.forEach((z, i) => { if (z.kind === 'ball' && !z.main) out.push({ zone: i, spawned: false }); });
   zones.forEach((z, i) => { if (z.kind === 'ballspawn') for (let k = 0; k < z.max!; k++) out.push({ zone: i, spawned: true }); });
   return out.slice(0, MAX_BALLS);
 }
+/** The zone that stands for the map's main ball, if it has been changed from the usual one. */
+export const mainBall = (zones: Zone[], map: MapInfo) => (map.ball ? zones.find((z) => z.kind === 'ball' && z.main) : undefined);
 /** Where a zone's ball starts (its centre): a placed ball where it's drawn, a spawner's just above its volume. */
 export const ballHome = (z: Zone): [number, number, number] => [z.x, z.y, z.kind === 'ball' ? z.z + z.ball!.radius : z.z + z.h + z.ball!.radius];

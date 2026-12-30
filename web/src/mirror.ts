@@ -23,6 +23,7 @@ export function mirrorPiece(p: Piece, w: Way): Piece {
 }
 export function mirrorZone(z: Zone, w: Way): Zone {
   const q = structuredClone(z); [q.x, q.y] = spot(z.x, z.y, w); q.rot = deg(w === 'x' ? 180 - z.rot : w === 'y' ? -z.rot : z.rot + 180);
+  delete q.main; // there's only one main ball
   if (z.kind === 'goal' && w !== 'x') q.team = z.team ? 0 : 1;
   return clampZone(q);
 }

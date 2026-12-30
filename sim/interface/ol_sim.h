@@ -64,6 +64,9 @@ typedef struct {
     uint8_t unlimited_double_jumps;
     uint8_t demos_enabled;
     uint8_t _pad0;
+    float ball_restitution;      /* bounce off the arena */
+    float ball_friction;
+    float ball_gravity_scale;    /* times gravity_z, for the ball alone */
 } ol_config;
 
 typedef struct {

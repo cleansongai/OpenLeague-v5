@@ -58,7 +58,7 @@ export function sanitizeCar(c: Partial<CustomCar>): CustomCar {
 
 export function sanitizePieces(list: unknown): Piece[] {
   if (!Array.isArray(list)) return [];
-  const kinds = new Set<string>([...PIECE_KINDS.map((k) => k.kind), 'mesh']);
+  const kinds = new Set<string>([...PIECE_KINDS.map((k) => k.kind), 'mesh', 'stadium']);
   return list.slice(0, MAX_PIECES).filter((p) => p && kinds.has(p.kind)).map((p) => clampPiece(p));
 }
 export function sanitizeZones(list: unknown): Zone[] {

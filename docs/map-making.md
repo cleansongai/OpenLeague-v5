@@ -80,6 +80,12 @@ Long Punch, Shockwave, Freeze, Magnet, Trade Places, Grapple, Sticky Car, Twiste
 "Make it move" sends a piece back and forth and/or spins it. Cars ride on moving pieces and get hit by them, and it
 all stays deterministic. At most 64 per map, 50,000 triangles each.
 
+## The stadium and its ball
+The default preset and everything else in the stadium can be changed too.
+
+- **Main ball**: click it. Place, size, weight, bounce, grip, gravity, colour, model and seeker all apply to kickoffs, matches and bots.
+- **Stadium**: click a wall or the floor, then **Take it apart** (or **Map**, World, *Stadium, in parts*). The floor, ceiling, two side walls, four corners, two end walls, two goal boxes, two goals and 34 boost pads become separate things of exactly the same shape. Bots and matches keep working, and bots aim for the goals wherever you put them. To move a goal, select the *Goal box* and the *Goal* zone together (Shift+click). World, *Stadium* puts the built-in one back.
+
 ## Balls
 **Ball** places a ball with its own radius, weight, bounce, grip, gravity, drag, hit power and top speed (start from a
 preset such as Beach ball or Bowling ball). **Ball spawner** drops or fires balls when a car drives into it, when a car

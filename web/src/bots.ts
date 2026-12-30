@@ -65,6 +65,8 @@ export class Bot {
   private stuckTicks = 0;
   private unstick = 0;
   private lastThrottle = 0;
+  /** Middle of the goals, when they aren't where the stadium has them. */
+  goals: { own: V3; opp: V3 } | null = null;
   readonly name: string;
   readonly id: number;
   readonly team: number;
@@ -107,7 +109,7 @@ export class Bot {
     if (!me.onGround) return this.recover(me);
 
     const dir = this.team === 0 ? 1 : -1;               // attacking direction along Y
-    const ownGoal: V3 = [0, -dir * 5120, 0], oppGoal: V3 = [0, dir * 5200, 0];
+    const ownGoal: V3 = this.goals?.own ?? [0, -dir * 5120, 0], oppGoal: V3 = this.goals?.opp ?? [0, dir * 5200, 0];
     const ball = s.ball;
     const isKickoff = Math.abs(ball.pos[0]) < 1 && Math.abs(ball.pos[1]) < 1 && len(ball.vel as V3) < 1;
 

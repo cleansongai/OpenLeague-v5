@@ -99,11 +99,14 @@ void ApplyConfig(ol_sim* s) {
     m.boostUsedPerSecond = c.boost_used_per_second;
     m.carSpawnBoostAmount = c.car_spawn_boost;
     m.ballHitExtraForceScale = c.ball_hit_force_scale;
+    m.ballWorldRestitution = c.ball_restitution;
+    m.ballWorldFriction = c.ball_friction;
     m.bumpForceScale = c.bump_force_scale;
     m.unlimitedFlips = c.unlimited_flips;
     m.unlimitedDoubleJumps = c.unlimited_double_jumps;
     m.demoMode = c.demos_enabled ? DemoMode::NORMAL : DemoMode::DISABLED;
-    s->arena->SetMutatorConfig(m);
+    s->arena->SetMutatorConfig(m); // also resets every body's gravity to the arena's
+    if (c.ball_gravity_scale != 1.f) s->arena->ball->_rigidBody.setGravity(s->arena->_bulletWorld.getGravity() * c.ball_gravity_scale);
 }
 
 void FreeShapes(std::vector<OwnedShape>& v) {
@@ -277,7 +280,7 @@ std::vector<Car*> CarsById(Arena* a) {
 // Bullet rigid-body and wheel state instead, which makes restore bit-exact (needed for rollback netcode
 // and replay scrubbing). Raw structs => only valid for the same build; use replays (inputs) for files.
 constexpr uint32_t SNAP_MAGIC = 0x4E534C4F; // "OLSN"
-constexpr uint32_t SNAP_VERSION = 7;
+constexpr uint32_t SNAP_VERSION = 8;
 
 struct Writer {
     std::vector<uint8_t> d;
@@ -434,6 +437,9 @@ void ol_config_default(ol_config* out, uint32_t mode) {
     out->car_spawn_boost = m.carSpawnBoostAmount;
     out->ball_hit_force_scale = m.ballHitExtraForceScale;
     out->bump_force_scale = m.bumpForceScale;
+    out->ball_restitution = m.ballWorldRestitution;
+    out->ball_friction = m.ballWorldFriction;
+    out->ball_gravity_scale = 1.f;
     out->unlimited_flips = m.unlimitedFlips;
     out->unlimited_double_jumps = m.unlimitedDoubleJumps;
     out->demos_enabled = m.demoMode != DemoMode::DISABLED;

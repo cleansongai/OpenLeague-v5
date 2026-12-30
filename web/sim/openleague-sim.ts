@@ -58,6 +58,7 @@ export interface Config {
   boostAccelAir: number; boostUsedPerSecond: number; carSpawnBoost: number;
   ballHitForceScale: number; bumpForceScale: number;
   unlimitedFlips: boolean; unlimitedDoubleJumps: boolean; demosEnabled: boolean;
+  ballRestitution: number; ballFriction: number; ballGravityScale: number;
 }
 
 // ---- struct layouts (must match ol_sim.h; verified at load via ol_sizeof_*) ----
@@ -65,7 +66,7 @@ const BODY = 72;            // pos[3] vel[3] angVel[3] rot[9] floats
 const CAR = 88;             // id u32, 8 flag bytes, boost f32, body
 const STATE = 1112;         // tick u64, ball, n_cars, n_pads, cars[8], pad_active[64], pad_cooldown[64]
 const STATE_CARS = 88, STATE_PAD_ACTIVE = 792, STATE_PAD_COOLDOWN = 856;
-const CONFIG = 64;
+const CONFIG = 76;
 const INPUT = 24;
 const EVENT = 24;
 const CONFIG_FLOATS: (keyof Config)[] = [
@@ -73,6 +74,8 @@ const CONFIG_FLOATS: (keyof Config)[] = [
   'jumpImmediateForce', 'boostAccelGround', 'boostAccelAir', 'boostUsedPerSecond', 'carSpawnBoost',
   'ballHitForceScale', 'bumpForceScale',
 ];
+
+const CONFIG_BALL: (keyof Config)[] = ['ballRestitution', 'ballFriction', 'ballGravityScale']; // after the flags
 
 interface Exports {
   memory: WebAssembly.Memory;
@@ -193,6 +196,7 @@ export class OpenLeagueSim {
     const v = this.view(p, CONFIG);
     const cfg: Partial<Config> = { mode: v.getUint32(0, true) };
     CONFIG_FLOATS.forEach((k, i) => { (cfg as Record<string, number>)[k] = v.getFloat32(4 + i * 4, true); });
+    CONFIG_BALL.forEach((k, i) => { (cfg as Record<string, number>)[k] = v.getFloat32(64 + i * 4, true); });
     cfg.unlimitedFlips = v.getUint8(60) !== 0;
     cfg.unlimitedDoubleJumps = v.getUint8(61) !== 0;
     cfg.demosEnabled = v.getUint8(62) !== 0;
@@ -203,6 +207,7 @@ export class OpenLeagueSim {
     const v = this.view(p, CONFIG);
     v.setUint32(0, full.mode, true);
     CONFIG_FLOATS.forEach((k, i) => v.setFloat32(4 + i * 4, full[k] as number, true));
+    CONFIG_BALL.forEach((k, i) => v.setFloat32(64 + i * 4, full[k] as number, true));
     v.setUint8(60, full.unlimitedFlips ? 1 : 0);
     v.setUint8(61, full.unlimitedDoubleJumps ? 1 : 0);
     v.setUint8(62, full.demosEnabled ? 1 : 0);

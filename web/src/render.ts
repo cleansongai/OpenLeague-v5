@@ -1,5 +1,6 @@
 // three.js scene: OpenLeague's own arena, car and ball art (no game assets), drawn from sim state.
 import * as THREE from 'three';
+import { mainBall } from './pieces.ts';
 import type { MapInfo, Piece, Zone } from './pieces.ts';
 import type { HitboxInfo, PadInfo, SimState, Body } from '../sim/openleague-sim.ts';
 import { toThree } from './camera.ts';
@@ -481,7 +482,7 @@ export class World {
   private models: (id: number) => string | null;
   private gltfCache = new Map<string, Promise<THREE.Object3D>>();
   readonly map: MapView;
-  private showBall = true;
+  private showBall = true; private ballColor?: string;
   private ghost: CarModel | null = null;
   private focus = new THREE.Vector3();
   private stadium!: THREE.Group;
@@ -505,7 +506,7 @@ export class World {
     const sun = new THREE.DirectionalLight(0xffffff, 1.8); sun.position.set(2000, 6000, -1500); s.add(sun);
     this.map = new MapView(s, hemi, sun);
     applyEnvironment(this.renderer, s, 0.45);
-    this.stadium = makeArena(arenaTris); s.add(this.stadium);
+    this.stadium = makeArena(arenaTris); s.add(this.stadium); this.map.pitchTexture = ((this.stadium.children[0] as THREE.Mesh).material as THREE.MeshStandardMaterial).map;
     this.pads = new Pads(pads); s.add(this.pads.group);
     this.ball = makeBall({ radius: ballRadius }); s.add(this.ball.mesh); s.add(this.ball.shadow);
     this.predLine = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineDashedMaterial({ color: 0xffffff, dashSize: 60, gapSize: 40, transparent: true, opacity: 0.7 }));
@@ -527,7 +528,7 @@ export class World {
 
   setBallRadius(r: number) { this.ballRadius = r; this.refreshBall(); }
   private refreshBall() {
-    const next = { radius: this.ballRadius, asset: this.ballAsset }; if (this.ball.look === JSON.stringify([next, !!next.asset && !!assetObject(next.asset)])) return;
+    const next = { radius: this.ballRadius, asset: this.ballAsset, color: this.ballColor }; if (this.ball.look === JSON.stringify([next, !!next.asset && !!assetObject(next.asset)])) return;
     this.dropBall(this.ball); this.ball = makeBall(next); this.ball.mesh.visible = this.showBall; this.scene.add(this.ball.mesh, this.ball.shadow); this.glow();
   }
   private dropBall(b: BallView) { this.scene.remove(b.mesh, b.shadow); disposeBall(b.mesh); b.shadow.geometry.dispose(); (b.shadow.material as THREE.Material).dispose(); }
@@ -549,8 +550,8 @@ export class World {
   setMap(pieces: Piece[], zones: Zone[], map: MapInfo, editing = false) {
     this.map.set(pieces, zones, map, editing);
     this.stadium.visible = this.pads.group.visible = map.base === 'arena';
-    this.showBall = map.ball; this.ballAsset = map.ballAsset; this.refreshBall();
-    this.ball.mesh.visible = map.ball; this.ball.shadow.visible = false;
+    const main = mainBall(zones, map); this.showBall = map.ball && !(editing && main); this.ballAsset = main ? main.ball!.asset : map.ballAsset; this.ballColor = main?.ball!.color; this.refreshBall();
+    this.ball.mesh.visible = this.showBall; this.ball.shadow.visible = false;
     (this.scene.background as THREE.Color).set(0x0b1220); this.dark = false;
     if (editing) this.setExtraBalls([]); // the editor draws them as objects you can grab
   }

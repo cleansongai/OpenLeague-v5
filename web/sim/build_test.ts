@@ -38,7 +38,7 @@ function fly(m: CarState, to: number[]): Input {
 }
 // ---- every command runs with its defaults ----
 for (const c of COMMANDS) {
-  const d = fresh(); if (['gates', 'obstacles'].includes(c.id)) run(d, 'road', { points: [[0, 0, 0], [3000, 2000, 300], [6000, 0, 0]] }); if (['hiding_spots', 'scatter', 'edit'].includes(c.id)) run(d, 'pitch');
+  const d = fresh(); if (c.id === 'take_apart') d.map = { ...d.map, base: 'arena' }; if (['gates', 'obstacles'].includes(c.id)) run(d, 'road', { points: [[0, 0, 0], [3000, 2000, 300], [6000, 0, 0]] }); if (['hiding_spots', 'scatter', 'edit'].includes(c.id)) run(d, 'pitch');
   try { run(d, c.id, c.id === 'road' ? { points: [[0, 0, 0], [3000, 2000, 300]] } : c.id === 'edit' ? { index: 0, set: { x: 5 } } : {}); const same = JSON.stringify(d.pieces.map((p) => clampPiece(p))) === JSON.stringify(d.pieces) && JSON.stringify(clampMap(d.map)) === JSON.stringify(d.map); if (!same) check(false, `${c.id} makes something that changes when saved`); } catch (e) { check(false, `${c.id}: ${(e as Error).message}`); }
 }
 check(true, `${COMMANDS.length} commands run`);

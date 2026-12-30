@@ -93,7 +93,7 @@ export function shift<T extends Item>(it: T, p: number[], d: number[], turn = 0)
 }
 /** A copy of some objects, stored around their own middle. */
 export function makePart(name: string, l: Lists, assets: Part['assets']): Part {
-  const m = middle([...l.pieces, ...l.zones]), to = m.map((v) => -v), used = new Set(l.pieces.map((p) => p.asset).concat(l.zones.map((z) => z.ball?.asset)));
+  l = { pieces: l.pieces, zones: l.zones.map((z) => { const q = { ...z }; delete q.main; return q; }) }; const m = middle([...l.pieces, ...l.zones]), to = m.map((v) => -v), used = new Set(l.pieces.map((p) => p.asset).concat(l.zones.map((z) => z.ball?.asset)));
   return { name: name.trim().slice(0, 30) || 'Part', pieces: l.pieces.map((p) => shift(p, m, to)), zones: l.zones.map((z) => shift(z, m, to)), assets: assets.filter((a) => used.has(a.id)) };
 }
 /** The objects of a part at a place, with fresh names and numbers so they don't clash with what's on the map. */

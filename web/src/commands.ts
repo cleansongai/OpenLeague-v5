@@ -1,5 +1,6 @@
 // Every build tool, once. The editor's build modes, the page API, the local HTTP API and the MCP server all run
 // these same commands on a map. Plain data in, plain data out: no DOM, no three.js.
+import { stadiumLayout } from './stadium.ts';
 import { BALL_PRESETS, clampBall, clampMap, clampPiece, clampZone, isMoving, orientedTriangles, pieceTriangles, roadFrames, rotation, setTwist, GAME_MODES, MAP_LIMIT, MAX_BALLS, ballSlots, PIECE_KINDS, TWISTS, ZONE_KINDS, type AssetLookup, type BallProps, type MapInfo, type Piece, type Zone } from './pieces.ts';
 import { Nav } from './nav.ts';
 import { tuckedSpots } from './rounds.ts';
@@ -38,7 +39,7 @@ export function ringAt(p: number[], yaw: number, climb: number, size: number, ex
 const gateIn = (kind: 'checkpoint' | 'finish', name: string, p: number[], yaw: number, size: number, order: number) => Z({ kind, name, order, x: p[0], y: p[1], z: p[2] - (size - 180) / 2, rot: yaw, w: size - 180, l: 170, h: size - 180, fly: true });
 const toTrials = (d: Draft) => { d.map.mode = 'trials'; };
 const lowest = (d: Draft) => Math.min(...d.pieces.map((p) => p.z + Math.min(0, ...(p.points ?? []).map((q) => q[2]))), ...d.zones.map((z) => z.z), 0);
-const openWorld = (d: Draft, ball: boolean) => { if (d.map.base !== 'open') { d.map.base = 'open'; d.map.sky = 'day'; } d.map.ball = ball; };
+const openWorld = (d: Draft, ball: boolean) => { if (d.map.base !== 'open') { d.map.base = 'open'; d.map.sky = 'day'; } d.map.ball = ball; if (!ball) d.zones = d.zones.filter((z) => !z.main); };
 const check = (d: Draft) => { if (d.pieces.length > 1000 || d.zones.length > 300) throw new Error('That would be more than the 1000 pieces or 300 zones a map can hold'); if (ballSlots(d.zones).length > MAX_BALLS) throw new Error(`${MAX_BALLS} balls at most`); };
 
 export function navOf(d: Draft, assets?: AssetLookup): Nav {
@@ -207,7 +208,9 @@ export const COMMANDS: Command[] = [
   { id: 'edit', mode: 'any', title: 'Change something', help: 'Change fields of one piece or zone. Use the number from describe_map.', args: [o('list', 'List', 'pieces', [['pieces', 'pieces'], ['zones', 'zones']]), n('index', 'Number', 0, 0, 1500), { id: 'set', label: 'New values', type: 'json', help: 'Object with the fields to change' }],
     run(d, a) { const l = d[a.list as 'pieces' | 'zones'], it = l[a.index]; if (!it) throw new Error(`There is no ${a.list.slice(0, -1)} ${a.index}`); if (!a.set || typeof a.set !== 'object') throw new Error('set must be an object'); const next = { ...it, ...a.set }; l[a.index] = (a.list === 'pieces' ? P(next as Piece) : Z(next as Zone)) as never; return `Changed ${a.list.slice(0, -1)} ${a.index}`; } },
   { id: 'remove', mode: 'any', title: 'Remove things', help: 'Remove pieces and zones by number. The numbers after them move down.', args: [{ id: 'pieces', label: 'Piece numbers', type: 'json', def: [] }, { id: 'zones', label: 'Zone numbers', type: 'json', def: [] }],
-    run(d, a) { const p = new Set<number>(a.pieces ?? []), z = new Set<number>(a.zones ?? []), before = d.pieces.length + d.zones.length; d.pieces = d.pieces.filter((_, i) => !p.has(i)); d.zones = d.zones.filter((_, i) => !z.has(i)); return `Removed ${before - d.pieces.length - d.zones.length}`; } },
+    run(d, a) { const p = new Set<number>(a.pieces ?? []), z = new Set<number>(a.zones ?? []), before = d.pieces.length + d.zones.length; d.pieces = d.pieces.filter((_, i) => !p.has(i)); if (d.zones.some((q, i) => q.main && z.has(i))) d.map.ball = false; d.zones = d.zones.filter((_, i) => !z.has(i)); return `Removed ${before - d.pieces.length - d.zones.length}`; } },
+  { id: 'take_apart', mode: 'any', title: 'Take the stadium apart', help: 'Turns the built-in stadium into ordinary pieces and zones of the same shape: floor, ceiling, walls, corners, goals and boost pads. Each can then be moved, resized, painted or removed. Bots and matches keep working.', args: [],
+    run(d) { if (d.map.base !== 'arena') throw new Error('This map has no built-in stadium to take apart'); const s = stadiumLayout(); d.pieces.push(...s.pieces.map((p) => P(p))); d.zones.push(...s.zones.map((z) => Z({ ...z, name: d.zones.some((q) => q.name === z.name) ? freshName(d, z.name!) : z.name }))); d.map.base = 'open'; d.map.pitch = true; check(d); return 'The stadium is now separate parts. Click any of them to change it.'; } },
   { id: 'set_map', mode: 'any', title: 'Map settings', help: 'World, sky, game mode and rules. Only the fields you give are changed.', args: [{ id: 'name', label: 'Name', type: 'text' }, { id: 'map', label: 'Settings', type: 'json', help: `Object with base ("arena" stadium or "open" world), sky (night, day, sunset), killZ, ball (main ball on or off), freeBoost (unlimited boost), mode (${GAME_MODES.map((g) => g.id).join(', ')}), rules {role: seek|hide, hiders, hideTime, roundTime, game: coins|survive|goals|sumo, rivals}` }],
     run(d, a) { if (a.name) d.name = String(a.name).slice(0, 60); if (a.map) d.map = clampMap({ ...d.map, ...a.map, rules: { ...d.map.rules, ...(a.map.rules ?? {}) } }, d.zones); return `${d.name}: ${d.map.base === 'open' ? 'open world' : 'stadium'}, ${GAME_MODES.find((g) => g.id === d.map.mode)!.name}`; } },
   { id: 'clear', mode: 'any', title: 'Empty the map', help: 'Removes every piece, zone and twist. World and sky stay.', args: [], run(d) { d.pieces = []; d.zones = []; delete d.map.twists; delete d.map.freeBoost; d.map.killZ = -3000; return 'Map emptied'; } },
@@ -241,8 +244,8 @@ export function run(d: Draft, id: string, raw?: Record<string, unknown>, ctx: Ct
 /** The map in words and numbers, for programs and AI helpers. */
 export function describe(d: Draft) {
   const r = (v: number) => Math.round(v), size = (i: Piece | Zone) => [r(i.w), r(i.l), r(i.h)];
-  return { name: d.name, map: d.map, physics: d.physics, pieces: d.pieces.map((p, i) => ({ i, kind: p.kind, at: [r(p.x), r(p.y), r(p.z)], rot: r(p.rot), size: size(p), ...(p.pitch ? { pitch: r(p.pitch) } : {}), ...(p.roll ? { roll: r(p.roll) } : {}), ...(p.lava ? { lava: true } : {}), ...(p.ghost ? { ghost: true } : {}), ...(isMoving(p) ? { move: p.move } : {}), ...(p.points ? { points: p.points.length } : {}) })),
-    zones: d.zones.map((z, i) => ({ i, kind: z.kind, name: z.name, at: [r(z.x), r(z.y), r(z.z)], rot: r(z.rot), size: size(z), ...(z.order ? { order: z.order } : {}), ...(z.team !== undefined ? { team: z.team } : {}), ...(z.target ? { target: z.target } : {}) })) };
+  return { name: d.name, map: d.map, physics: d.physics, pieces: d.pieces.map((p, i) => ({ i, kind: p.kind, at: [r(p.x), r(p.y), r(p.z)], rot: r(p.rot), size: size(p), ...(p.pitch ? { pitch: r(p.pitch) } : {}), ...(p.roll ? { roll: r(p.roll) } : {}), ...(p.lava ? { lava: true } : {}), ...(p.ghost ? { ghost: true } : {}), ...(isMoving(p) ? { move: p.move } : {}), ...(p.part ? { part: p.part } : {}), ...(p.points ? { points: p.points.length } : {}) })),
+    zones: d.zones.map((z, i) => ({ i, kind: z.kind, name: z.name, at: [r(z.x), r(z.y), r(z.z)], rot: r(z.rot), size: size(z), ...(z.order ? { order: z.order } : {}), ...(z.team !== undefined ? { team: z.team } : {}), ...(z.main ? { main: true } : {}), ...(z.target ? { target: z.target } : {}) })) };
 }
 /** Things that would stop the map from playing properly. */
 export function problems(d: Draft, ctx: Ctx = {}): string[] {

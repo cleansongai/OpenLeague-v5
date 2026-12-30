@@ -13,7 +13,7 @@ export interface CourseApi {
   enter(zone: string, carId: number): void;
 }
 const NOWHERE: Zone = { kind: 'start', name: '', x: 0, y: 0, z: 100, rot: 90, w: 0, l: 0, h: 0 }; // open world without a Start
-const BOOST_RECHARGE = 4 * 120, REENTER = 30; // ticks
+const REENTER = 30; // ticks
 
 export const fmtTime = (ticks: number) => {
   const cs = Math.floor((ticks * 100) / 120), m = Math.floor(cs / 6000), s = Math.floor(cs / 100) % 60;
@@ -102,7 +102,7 @@ export class Course {
         if (!was) for (let k = 0; k < this.zones.length; k++) { // ball spawners listening to this zone (or to themselves)
           const s = this.zones[k]; if (s.kind === 'ballspawn' && (s.target ? s.target === z.name : k === i)) this.spawn(k, api);
         }
-        if (z.kind === 'boost') { if (this.recharge[i] === 0 && car.boost < 100) { this.recharge[i] = BOOST_RECHARGE; api.setCar({ ...car, boost: Math.min(100, car.boost + z.power!) }); return; } continue; }
+        if (z.kind === 'boost') { if (this.recharge[i] === 0 && car.boost < 100) { this.recharge[i] = Math.round((z.every ?? 4) * 120); api.setCar({ ...car, boost: Math.min(100, car.boost + z.power!) }); return; } continue; }
         if (was || cool > 0) continue;
         this.cool.set(key, REENTER);
         if (z.kind === 'kill') { this.respawn(car, api); return; }
