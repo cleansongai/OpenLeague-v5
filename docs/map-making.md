@@ -6,7 +6,7 @@ cook or load step, and collision is made for you. **T** drops the car where you'
 | | |
 |---|---|
 | Move around the map | drag with the middle mouse button |
-| Look / fly | hold right mouse, W A S D, Q E down and up, Shift faster, wheel forward |
+| Look / fly | hold right mouse, W A S D, Space up, Ctrl down (or E and Q), Shift faster, wheel forward. In a browser, Ctrl+W closes the tab, so use Q to go down while flying forward |
 | Place | drag a picture from the inventory at the bottom, or click it to add it in the middle. It rests on whatever is under the cursor and lines up with nearby pieces |
 | While dragging | wheel turns it 15°, Shift tilts it to the surface, Ctrl turns snapping off, Esc cancels |
 | Slide | drag a selected object along surfaces. Arrow keys nudge it (Shift for up and down, Alt for fine steps), **[** and **]** turn it, **End** sets it on the ground |

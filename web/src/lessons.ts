@@ -28,7 +28,7 @@ export const LESSONS: Lesson[] = [
     start: { map: open(), pieces: [clampPiece({ kind: 'block', x: 0, y: 0, z: -60, w: 2600, l: 7000, h: 60, color: '#e2e8f0' })], zones: [] },
     cam: { pos: [0, -5600, 2300], yaw: 90, pitch: -26 },
     steps: [
-      { title: 'Look and fly', text: 'Hold the **right mouse button** and move the mouse to look around. Keep holding it and press **W A S D** to fly.', hint: 'Q and E go down and up. Shift is faster.', done: (s) => s.looked > 60 && s.flew > 300 },
+      { title: 'Look and fly', text: 'Hold the **right mouse button** and move the mouse to look around. Keep holding it and press **W A S D** to fly.', hint: '**Space** goes up, **Ctrl** goes down, Shift is faster.', done: (s) => s.looked > 60 && s.flew > 300 },
       { title: 'Slide the view', text: 'Drag with the **middle mouse button** to slide across the map.', hint: 'No middle button? Skip this one, flying does the same job.', done: (s) => s.panned > 60 },
       { title: 'Add a ramp', text: 'The things you can place are at the bottom, sorted into tabs. Open **Ramps**, then drag **Ramp** onto the road. It snaps to the surface by itself.', hint: 'Clicking the picture adds it in the middle of your view.', target: '[data-add=ramp]', done: (s) => more(s, 'ramp') },
       { title: 'Move it', text: 'The ramp is selected. Grab the ramp itself and slide it along the road, or drag its **red** or **blue** arrow. The green arrow lifts it.', hint: 'Floating above the road? Press **End** to set it down. Lost the selection? Click the ramp.', target: '[data-mode=translate]', done: (s) => moved(s.now.pieces, s.was.pieces, 50) && s.now.pieces.every((p, i) => Math.abs(p.z - s.was.pieces[i].z) < 5) },

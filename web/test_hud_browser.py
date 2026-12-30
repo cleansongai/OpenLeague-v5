@@ -75,6 +75,16 @@ with sync_playwright() as p:
     # ---- parts
     at(-600 + d[0], -500, 400) if False else ev(f"{G}.editor.select([1, 2, 3].map(index => ({{ type: 'piece', index }})))"); page.wait_for_timeout(200); page.click(sel + ".keep summary"); page.fill(sel + "[data-partname]", "Trio"); page.click(sel + "[data-act=save-part]"); page.wait_for_timeout(300); check(vis("[data-part]") and "Trio" in page.inner_text(sel + "[data-part]"), "a selection saves as a part, with its picture"); shot(10)
     scene(block(w=3000, l=3000)); drag(btn("[data-part]"), scr(0, 0, 100), "h11-part.png"); p = P(); check(len(p) == 4 and all(v[3] == 100 for v in p[1:]) and near(m(p), [0, 0], 60), f"dragging it in lays all of it on the deck ({p[1:]})")
+    # ---- flying
+    H = lambda: ev(f"{G}.editor.cam.position.y"); X = lambda: ev(f"{G}.editor.cam.position.x")
+    def hold(ms, *ks):
+        for k in ks: page.keyboard.down(k)
+        page.wait_for_timeout(ms)
+        for k in reversed(ks): page.keyboard.up(k)
+        page.wait_for_timeout(250)
+    page.focus("#view"); h0 = H(); hold(600, "Space"); h1 = H(); hold(900, "Control"); h2 = H(); check(h1 > h0 + 300 and h2 < h1 - 300, f"Space flies up, Ctrl flies down ({h0:.0f}, {h1:.0f}, {h2:.0f})")
+    x0 = X(); hold(700, "Control", "s"); check(X() < x0 - 200 and H() < h2 - 200, "Ctrl and S together fly down and back")
+    h3 = H(); c0 = len(P()); page.keyboard.press("Control+z"); page.wait_for_timeout(300); z = len(P()); page.keyboard.press("Control+y"); page.wait_for_timeout(300); check(abs(H() - h3) < 1 and z == c0 - 3 and len(P()) == c0, "Ctrl+Z and Ctrl+Y don't move the camera"); cam(-3400, 0, 2300, 0, -0.55)
     # ---- paint and erase
     page.keyboard.press("4"); page.wait_for_timeout(200); page.click(sel + "[data-paint='#22c55e']"); at(p[1][1], p[1][2], 400); shot(12); col = ev(f"{C}.pieces[1].color"); page.click(sel + "[data-paint=lava]"); at(p[2][1], p[2][2], 400); check(col == "#22c55e" and ev(f"{C}.pieces[2].lava") is True, "paint colours a shape, or makes it lava")
     page.keyboard.press("5"); page.wait_for_timeout(200); at(p[3][1], p[3][2], 400); check(len(P()) == 3 and ev(f"{G}.editor.sel") is None, "erase removes what you click"); page.keyboard.press("Escape"); page.wait_for_timeout(150); check(ev(f"{G}.editor.tool") is None and vis(".ed-dock"), "Escape puts the tool away")

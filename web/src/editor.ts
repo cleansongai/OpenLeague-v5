@@ -63,7 +63,7 @@ export class Editor {
   private gizmo: Controls | null = null;
   private mode: 'translate' | 'rotate' | 'scale' = 'translate';
   private snap = true;
-  private keys = new Set<string>();
+  private keys = new Set<string>(); private sink = 0; // sink: seconds Ctrl has been held; -1 = it's part of a shortcut or a click
   private look: { x: number; y: number } | null = null;
   private pan: { x: number; y: number; depth: number; height: number } | null = null;
   private yaw = -Math.PI / 2; private pitch = -0.45; private speed = 2600;
@@ -97,10 +97,12 @@ export class Editor {
     root.addEventListener('keydown', (e) => { if ((e.target as HTMLElement).matches('input,select')) e.stopPropagation(); });
     addEventListener('keydown', (e) => this.key(e), true);
     addEventListener('keyup', (e) => this.keys.delete(e.code));
+    // Ctrl+W (down and forward) closes the tab and a page can't stop that, only have the browser ask first
+    addEventListener('beforeunload', (e) => { if (this.active && (this.keys.has('ControlLeft') || this.keys.has('ControlRight'))) e.preventDefault(); });
     addEventListener('blur', () => { this.keys.clear(); this.look = this.pan = null; this.endDrag(false); });
     canvas.addEventListener('pointerdown', (e) => {
       if (!this.active) return;
-      canvas.focus();
+      canvas.focus(); if (e.button === 0 && e.ctrlKey) this.sink = -1;
       if (e.button === 2) { this.look = { x: e.clientX, y: e.clientY }; canvas.setPointerCapture(e.pointerId); }
       if (e.button === 1) { e.preventDefault(); this.pan = { x: e.clientX, y: e.clientY, ...this.grab(e.clientX, e.clientY) }; canvas.setPointerCapture(e.pointerId); canvas.style.cursor = 'grabbing'; }
       if (e.button === 0 && !this.gizmo?.axis) {
@@ -308,8 +310,11 @@ export class Editor {
   frame(dt: number, time: number) {
     const k = this.keys, fast = k.has('ShiftLeft') || k.has('ShiftRight') ? 3 : 1, d = this.speed * fast * dt;
     const typing = document.activeElement?.matches('input,select,textarea') && this.root.contains(document.activeElement);
-    if (!typing && ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE'].some((q) => k.has(q))) this.did.flew += d;
-    if (!typing) this.move(new THREE.Vector3(((k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0)) * d, ((k.has('KeyE') ? 1 : 0) - (k.has('KeyQ') ? 1 : 0)) * d, ((k.has('KeyS') ? 1 : 0) - (k.has('KeyW') ? 1 : 0)) * d));
+    if (!typing && ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'Space'].some((q) => k.has(q))) this.did.flew += d;
+    // Ctrl alone flies down, but not for the blink it takes to press Ctrl+Z or Ctrl+click, nor while it means "no snapping"
+    const ctrl = k.has('ControlLeft') || k.has('ControlRight'); this.sink = !ctrl ? 0 : this.sink < 0 || this.dragging ? -1 : this.sink + dt;
+    const down = k.has('KeyQ') || (this.sink > 0 && (this.sink > 0.2 || !!this.look || ['KeyW', 'KeyA', 'KeyS', 'KeyD'].some((q) => k.has(q)))), up = k.has('KeyE') || k.has('Space');
+    if (!typing) this.move(new THREE.Vector3(((k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0)) * d, ((up ? 1 : 0) - (down ? 1 : 0)) * d, ((k.has('KeyS') ? 1 : 0) - (k.has('KeyW') ? 1 : 0)) * d));
     this.cam.lookAt(this.cam.position.clone().add(this.dir()));
     if (this.drag) this.dragFrame();
     if (this.groupDrag) this.groupFrame(); else if (this.group.length && this.gizmo?.dragging) this.poseGroup(this.members().map((m) => this.at(m)!), ...this.pivotMove());
@@ -706,9 +711,10 @@ export class Editor {
     if ((e.target as HTMLElement).matches?.('input,select,textarea')) { if (e.code === 'Escape' || e.code === 'Enter') (e.target as HTMLElement).blur(); return; }
     const ctrl = e.ctrlKey || e.metaKey, stop = () => { e.preventDefault(); e.stopImmediatePropagation(); };
     if (this.drag || this.groupDrag) { // only cancelling and flying while something is on the cursor
-      stop(); this.dragKeys(e); if (e.code === 'Escape') { this.box = null; this.noClickUntil = performance.now() + 5000; this.endDrag(false); } else if (/^Key[WASDQE]$/.test(e.code)) this.keys.add(e.code);
+      stop(); this.dragKeys(e); if (e.code === 'Escape') { this.box = null; this.noClickUntil = performance.now() + 5000; this.endDrag(false); } else if (/^(Key[WASDQE]|Space)$/.test(e.code)) this.keys.add(e.code);
       return;
     }
+    if (ctrl && !/^(Control|Key[WASDQE]$|Space|Shift)/.test(e.code)) this.sink = -1;
     if (this.road) {
       if (e.code === 'Enter') { stop(); this.endRoad(true); return; } if (e.code === 'Escape') { stop(); this.endRoad(false); return; }
       if (e.code === 'Backspace' || (ctrl && e.code === 'KeyZ')) { stop(); this.road.points.pop(); this.drawRoad(); return; }
@@ -736,7 +742,7 @@ export class Editor {
     // S scales a selected object, as in Blender; while looking around (right mouse) it flies backwards
     const modes: Record<string, typeof this.mode> = { KeyG: 'translate', KeyR: 'rotate', ...(this.look || !this.sel ? {} : { KeyS: 'scale' }) };
     if (!ctrl && modes[e.code]) { stop(); this.mode = modes[e.code]; this.setTool(null); return; }
-    this.keys.add(e.code); if (!ctrl) stop();
+    this.keys.add(e.code); if (!ctrl || /^(Key[WASDQE]|Space)$/.test(e.code)) stop(); // Ctrl+S and Ctrl+D are flying here, not the browser's
   }
   private click(e: Event) {
     if (performance.now() < this.noClickUntil) return; // the end of a drag, not a click
