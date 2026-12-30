@@ -729,6 +729,64 @@ int ol_restore(ol_sim* s, const uint8_t* buf, size_t len) {
     return 0;
 }
 
+namespace {
+constexpr uint32_t MOTION_MAGIC = 0x31544D4F; // "OMT1"
+struct SlimBody { float pos[3], basis[9], vel[3], ang[3]; int32_t activation; };
+SlimBody Slim(const btRigidBody& rb) {
+    SlimBody o; const btTransform& t = rb.getWorldTransform();
+    for (int i = 0; i < 3; i++) {
+        o.pos[i] = t.getOrigin()[i]; o.vel[i] = rb.m_linearVelocity[i]; o.ang[i] = rb.m_angularVelocity[i];
+        for (int k = 0; k < 3; k++) o.basis[i * 3 + k] = t.getBasis()[i][k];
+    }
+    o.activation = rb.getActivationState(); return o;
+}
+bool Finite(const SlimBody& b) { const float* f = b.pos; for (int i = 0; i < 18; i++) if (!std::isfinite(f[i]) || std::fabs(f[i]) > 1e6f) return false; return true; }
+void Unslim(btRigidBody& rb, const SlimBody& b) {
+    btTransform t; t.setOrigin(btVector3(b.pos[0], b.pos[1], b.pos[2]));
+    t.setBasis(btMatrix3x3(b.basis[0], b.basis[1], b.basis[2], b.basis[3], b.basis[4], b.basis[5], b.basis[6], b.basis[7], b.basis[8]));
+    rb.setWorldTransform(t); rb.setInterpolationWorldTransform(t);
+    rb.m_linearVelocity = btVector3(b.vel[0], b.vel[1], b.vel[2]); rb.m_angularVelocity = btVector3(b.ang[0], b.ang[1], b.ang[2]);
+    rb.setInterpolationLinearVelocity(rb.m_linearVelocity); rb.setInterpolationAngularVelocity(rb.m_angularVelocity);
+    rb.updateInertiaTensor(); rb.forceActivationState(b.activation == ISLAND_SLEEPING ? ISLAND_SLEEPING : ACTIVE_TAG);
+}
+} // namespace
+
+size_t ol_get_motion(ol_sim* s, uint8_t* buf, size_t cap) {
+    Arena* a = s->arena; Writer w; auto cars = CarsById(a);
+    w.put(MOTION_MAGIC); w.put((uint32_t)sizeof(CarState)); w.put(a->tickCount);
+    w.put((uint32_t)cars.size()); w.put((uint32_t)s->balls.size()); w.put((uint32_t)a->_boostPads.size()); w.put((uint32_t)s->mainBall);
+    w.put(Slim(a->ball->_rigidBody)); w.put(a->ball->_velocityImpulseCache);
+    for (Car* c : cars) { w.put(c->id); w.put(c->controls); w.put(c->_internalState); w.put(c->_velocityImpulseCache); w.put(Slim(c->_rigidBody)); }
+    for (const auto& e : s->balls) { w.put((uint32_t)e.active); w.put(Slim(e.ball->_rigidBody)); w.put(e.ball->_velocityImpulseCache); }
+    for (BoostPad* pad : a->_boostPads) { BoostPadState ps = pad->GetState(); w.put((uint8_t)ps.isActive); w.put(ps.cooldown); }
+    if (buf && cap >= w.d.size()) std::memcpy(buf, w.d.data(), w.d.size());
+    return w.d.size();
+}
+
+int ol_set_motion(ol_sim* s, const uint8_t* buf, size_t len) {
+    Arena* a = s->arena; Reader r{buf, len};
+    if (r.get<uint32_t>() != MOTION_MAGIC || r.get<uint32_t>() != sizeof(CarState)) return -2;
+    uint64_t tick = r.get<uint64_t>(); uint32_t nCars = r.get<uint32_t>(), nBalls = r.get<uint32_t>(), nPads = r.get<uint32_t>(); bool mainBall = r.get<uint32_t>() != 0;
+    if (!r.ok || nCars != a->GetCars().size() || nBalls != s->balls.size() || nPads != a->_boostPads.size()) return -3;
+    struct C { Car* car; CarControls controls; CarState st; Vec impulse; SlimBody body; };
+    struct B { bool on; SlimBody body; Vec impulse; };
+    // read and check everything first, so a bad packet changes nothing
+    B ball; ball.on = mainBall; ball.body = r.get<SlimBody>(); ball.impulse = r.get<Vec>(); if (!Finite(ball.body)) return -4;
+    std::vector<C> cars(nCars); for (auto& c : cars) { c.car = a->GetCar(r.get<uint32_t>()); c.controls = r.get<CarControls>(); c.st = r.get<CarState>(); c.impulse = r.get<Vec>(); c.body = r.get<SlimBody>(); if (!r.ok || !c.car || !Finite(c.body)) return -4; }
+    std::vector<B> balls(nBalls); for (auto& b : balls) { b.on = r.get<uint32_t>() != 0; b.body = r.get<SlimBody>(); b.impulse = r.get<Vec>(); if (!r.ok || !Finite(b.body)) return -4; }
+    if (r.i + (size_t)nPads * 5 > len) return -3;
+    if (mainBall != s->mainBall) { if (mainBall) Unpark(a->ball); else Park(a, a->ball); s->mainBall = mainBall; }
+    if (mainBall) { Unslim(a->ball->_rigidBody, ball.body); a->ball->_velocityImpulseCache = ball.impulse; }
+    for (auto& c : cars) { c.car->controls = c.controls; c.car->_internalState = c.st; c.car->_velocityImpulseCache = c.impulse; Unslim(c.car->_rigidBody, c.body); }
+    for (uint32_t i = 0; i < nBalls; i++) {
+        ExtraBall& e = s->balls[i]; const B& b = balls[i];
+        if (b.on != e.active) { if (b.on) Unpark(e.ball); else Park(a, e.ball); e.active = b.on; }
+        if (b.on) { Unslim(e.ball->_rigidBody, b.body); e.ball->_velocityImpulseCache = b.impulse; }
+    }
+    for (BoostPad* pad : a->_boostPads) { BoostPadState ps = pad->GetState(); ps.isActive = r.get<uint8_t>() != 0; ps.cooldown = r.get<float>(); pad->SetState(ps); }
+    a->tickCount = tick; return 0;
+}
+
 uint64_t ol_state_hash(ol_sim* s) {
     // Hash of the observable state in a fixed, platform-independent layout (RocketSim's own serializer
     // writes some platform-sized fields, so its bytes differ between 32-bit WASM and 64-bit native).

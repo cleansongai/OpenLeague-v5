@@ -5,6 +5,7 @@ export interface HudState {
   showScore: boolean; score: number[]; paused: boolean; timeline: { pos: number; len: number } | null;
   ballCam: boolean; gamepad: string;
   clock: string; countdown: number; mode: string; blackout: string | null; power: { icon: string; name: string; key: string; ready: number } | null;
+  players: { id: number; name: string; lives: number; kos: number }[] | null; me: number; note: string; moves: { key: string; name: string; ready: number }[] | null; hunted: boolean;
 }
 
 export class Hud {
@@ -12,14 +13,14 @@ export class Hud {
   private score: HTMLElement; private toastEl: HTMLElement; private help: HTMLElement; private timeline: HTMLElement;
   private bar: HTMLElement; private camLabel: HTMLElement; private pad: HTMLElement;
   private toastTimer = 0;
-  private clock: HTMLElement; private countdown: HTMLElement; private bannerEl: HTMLElement; private modeEl: HTMLElement; private scriptEl: HTMLElement; private dark: HTMLElement; private power: HTMLElement; private powerWas = '';
+  private clock: HTMLElement; private countdown: HTMLElement; private bannerEl: HTMLElement; private modeEl: HTMLElement; private scriptEl: HTMLElement; private dark: HTMLElement; private power: HTMLElement; private powerWas = ''; private list: HTMLElement; private listWas = ''; private note: HTMLElement; private moves: HTMLElement; private movesWas = '';
 
   constructor(root: HTMLElement) {
     const $ = (s: string) => root.querySelector(s) as HTMLElement;
     this.boostNum = $('#boost-num'); this.boostRing = root.querySelector('#boost-ring') as SVGCircleElement;
     this.speed = $('#speed'); this.score = $('#score'); this.toastEl = $('#toast'); this.help = $('#help');
     this.timeline = $('#timeline'); this.bar = $('#timeline-bar'); this.camLabel = $('#cam'); this.pad = $('#pad');
-    this.clock = $('#clock'); this.countdown = $('#countdown'); this.bannerEl = $('#banner'); this.modeEl = $('#mode'); this.scriptEl = $('#script-status'); this.dark = $('#blackout'); this.power = $('#power');
+    this.clock = $('#clock'); this.countdown = $('#countdown'); this.bannerEl = $('#banner'); this.modeEl = $('#mode'); this.scriptEl = $('#script-status'); this.dark = $('#blackout'); this.power = $('#power'); this.list = $('#players'); this.note = $('#watching'); this.moves = $('#moves');
   }
 
   banner(title: string, sub: string) {
@@ -49,6 +50,13 @@ export class Hud {
     this.clock.textContent = s.clock; this.clock.hidden = !s.clock;
     this.countdown.textContent = s.countdown ? String(s.countdown) : ''; this.countdown.hidden = !s.countdown;
     this.modeEl.textContent = s.mode;
+    this.note.hidden = !s.note; this.note.textContent = s.note;
+    const key = s.players ? JSON.stringify([s.players, s.me]) : ''; if (key !== this.listWas) {
+      this.listWas = key; this.list.hidden = !s.players; this.list.replaceChildren(...(s.players ?? []).map((p) => { const r = document.createElement('div'), n = document.createElement('b'), l = document.createElement('span'), k = document.createElement('i'); r.classList.toggle('me', p.id === s.me); r.classList.toggle('out', p.lives <= 0); n.textContent = p.name; l.textContent = p.lives > 0 ? '●'.repeat(p.lives) : 'out'; l.setAttribute('aria-label', `${p.lives} lives`); k.textContent = `${p.kos} KO`; r.append(n, l, k); return r; }));
+    }
+    const mk = (s.moves ?? []).map((m) => m.key + m.name).join('|'); if (mk !== this.movesWas) { this.movesWas = mk; this.moves.hidden = !mk; this.moves.replaceChildren(...(s.moves ?? []).map((m) => { const r = document.createElement('div'), k = document.createElement('kbd'), n = document.createElement('span'); k.textContent = m.key; n.textContent = m.name; r.append(k, n); return r; })); }
+    s.moves?.forEach((m, i) => { const e = this.moves.children[i] as HTMLElement; e.style.setProperty('--r', `${Math.round(m.ready * 100)}%`); e.classList.toggle('ready', m.ready >= 1); });
+    document.body.classList.toggle('hunted', s.hunted);
     this.power.hidden = !s.power;
     if (s.power) { const p = s.power; this.power.style.setProperty('--r', `${Math.round(p.ready * 100)}%`); if (p.icon + p.name !== this.powerWas) { this.powerWas = p.icon + p.name; this.power.innerHTML = '<i></i><b></b><span></span>'; (this.power.children[0] as HTMLElement).textContent = p.icon; (this.power.children[1] as HTMLElement).textContent = p.name; (this.power.children[2] as HTMLElement).textContent = p.key; this.power.classList.toggle('on', !!p.icon); } }
     this.dark.hidden = s.blackout === null; if (s.blackout !== null) (this.dark.firstElementChild as HTMLElement).textContent = s.blackout;

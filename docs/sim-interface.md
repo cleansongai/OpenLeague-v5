@@ -20,6 +20,7 @@ The real header is [`sim/interface/ol_sim.h`](../sim/interface/ol_sim.h); TypeSc
 | Reading | `ol_get_state` (no side effects), `ol_poll_events` (goal / bump / demo), `ol_state_hash` (same on every platform) |
 | Writing | `ol_set_ball`, `ol_set_car` (freeplay, training packs) |
 | Rollback | `ol_snapshot`, `ol_restore` (bit-exact, same build only) |
+| Online | `ol_get_motion`, `ol_set_motion` (positions, speeds and jump state only: about 3 KB for six cars and four balls; close, not bit-exact) |
 | Creative (v1) | `ol_set_config`, `ol_get_config`, `ol_add_car_custom`, `ol_add_static_mesh`, `ol_clear_static_meshes` |
 | Rendering | `ol_arena_mesh_tri_count`, `ol_arena_mesh_verts`, `ol_get_pads`, `ol_get_hitbox` |
 

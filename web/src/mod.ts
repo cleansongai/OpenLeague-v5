@@ -11,6 +11,7 @@ export interface AssetAccess { bytes(id: string): Uint8Array | null; add(ref: As
 const NO_ASSETS: AssetAccess = { bytes: () => null, add: async () => { throw new Error('this mod has 3D files, which can\'t be loaded here'); } };
 import { DEFAULT_CREATIVE, type Creative, type CustomCar } from './settings.ts';
 
+import { clampMoves, hasMoves } from './moves.ts';
 export const MOD_FORMAT = 1;
 const MAX_MOD_BYTES = 64 * 1024 * 1024;
 export const MAX_PIECES = 1000, MAX_ZONES = 300;
@@ -91,6 +92,7 @@ export async function exportMod(c: Creative, author = 'player', assets: AssetAcc
   const files: Record<string, Uint8Array> = {};
   const provides: string[] = [];
   if (Object.keys(c.physics).length) { files['physics/main.json'] = strToU8(JSON.stringify(c.physics, null, 2)); provides.push('physics'); }
+  if (c.moves && hasMoves(c.moves)) { files['moves/main.json'] = strToU8(JSON.stringify(c.moves, null, 2)); provides.push('moves'); }
   if (c.pieces.length || c.zones.length || c.map.base === 'open' || !c.map.ball || c.map.ballAsset || c.map.mode !== 'default' || c.map.twists || c.map.freeBoost) {
     files['arenas/main/map.json'] = strToU8(JSON.stringify(c.map, null, 2));
     files['arenas/main/pieces.json'] = strToU8(JSON.stringify(c.pieces, null, 2));
@@ -150,6 +152,7 @@ export async function importMod(bytes: Uint8Array, assets: AssetAccess = NO_ASSE
   return {
     name: String(m.name ?? 'Imported mod').slice(0, 60),
     physics: sanitizePhysics(json('physics/main.json') ?? {}),
+    moves: clampMoves(json('moves/main.json')),
     map: clampMap(json('arenas/main/map.json') ?? undefined, sanitizeZones(json('arenas/main/zones.json'))),
     pieces: sanitizePieces(json('arenas/main/pieces.json')),
     zones: sanitizeZones(json('arenas/main/zones.json')),

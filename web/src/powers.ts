@@ -48,13 +48,14 @@ export class Powers {
   }
 
   /** Once per tick after the sim. `wants`: the player pressed the button. */
-  tick(cur: SimState, wants: boolean, api: PowerApi, radius: number) {
+  tick(cur: SimState, wants: boolean | Set<number>, api: PowerApi, radius: number, people?: Set<number>) {
+    const asks = (id: number) => (wants instanceof Set ? wants.has(id) : wants && id === this.player), human = (id: number) => (people ? people.has(id) : id === this.player);
     const pool = POWERS.filter((p) => this.ball || !p.ball);
     for (const c of cur.cars) {
       let s = this.slots.get(c.id); if (!s) this.slots.set(c.id, (s = { held: null, wait: this.every * 0.5, heldFor: 0 }));
       if (s.held === null) { if (--s.wait <= 0) { s.wait = 0; s.heldFor = 0; s.held = pool[Math.floor(this.random() * pool.length)].id; } continue; }
       s.heldFor++;
-      if (c.id === this.player) { if (wants) this.use(c.id, cur, api); } else if (s.heldFor > 60 && s.heldFor % 15 === 0 && this.botWants(c, s, cur)) this.use(c.id, cur, api);
+      if (human(c.id)) { if (asks(c.id)) this.use(c.id, cur, api); } else if (s.heldFor > 60 && s.heldFor % 15 === 0 && this.botWants(c, s, cur)) this.use(c.id, cur, api);
     }
     for (const e of this.fx) { if (--e.left < 0) continue; const me = cur.cars.find((c) => c.id === e.by); if (!me || me.isDemoed) { e.left = 0; continue; } this.effect(e, me, cur, api, radius); }
     this.fx = this.fx.filter((e) => e.left > 0);

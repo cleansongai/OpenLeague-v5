@@ -82,7 +82,7 @@ export interface Zone {
 }
 
 export type GameModeId = 'default' | 'trials' | 'hide' | 'mini';
-export type MiniGameId = 'coins' | 'survive' | 'goals' | 'sumo';
+export type MiniGameId = 'coins' | 'survive' | 'goals' | 'sumo' | 'knockout' | 'bullet';
 /** Settings of the round-based modes. They travel with the map. */
 export interface Rules {
   role: 'seek' | 'hide';     // hide and seek: what the player does
@@ -90,14 +90,15 @@ export interface Rules {
   hideTime: number;          // hide and seek: seconds to hide
   roundTime: number;         // seconds on the clock
   game: MiniGameId;          // minigame: which one
-  rivals: number;            // sumo: bots in the ring
+  rivals: number;            // sumo, knockout, bullet: bots in the ring
+  lives: number;             // knockout, bullet
 }
-export const DEFAULT_RULES: Rules = { role: 'seek', hiders: 4, hideTime: 15, roundTime: 120, game: 'coins', rivals: 5 };
+export const DEFAULT_RULES: Rules = { role: 'seek', hiders: 4, hideTime: 15, roundTime: 120, game: 'coins', rivals: 5, lives: 3 };
 export const GAME_MODES: { id: GameModeId; name: string; color: string; blurb: string; needs: string }[] = [
   { id: 'default', name: 'Default', color: '#60a5fa', blurb: 'Just the arena and a ball. Freeplay, or a match against bots.', needs: 'Nothing extra needed.' },
   { id: 'trials', name: 'Time Trials', color: '#facc15', blurb: 'Race the clock and your own ghost through the checkpoints.', needs: 'Needs a Start and a Finish. Checkpoints go in between, in number order.' },
   { id: 'hide', name: 'Hide and Seek', color: '#a3e635', blurb: 'Hunt down hiding bots, or hide while one hunts you.', needs: 'Works on any map with ground to drive on. Hiding spots tell bots where to go; without them they find their own.' },
-  { id: 'mini', name: 'MiniGame', color: '#f472b6', blurb: 'Quick solo challenges: coins, dodging, goal rush.', needs: 'Coins needs Coin zones, Survive needs Ball spawners, Goal rush needs balls and Goals.' },
+  { id: 'mini', name: 'MiniGame', color: '#f472b6', blurb: 'Knockout, Bullet Ball, sumo, coins, dodging, goal rush.', needs: 'Knockout, Bullet Ball and Sumo need a platform with Starts, Coins needs Coin zones, Survive needs Ball spawners, Goal rush needs balls and Goals.' },
 ];
 export interface MapInfo { base: 'arena' | 'open'; sky: 'night' | 'day' | 'sunset'; killZ: number; ball: boolean; ballAsset?: string; pitch?: boolean /* open world holding a taken-apart stadium: bots and matches work */; mode: GameModeId; rules: Rules; twists?: Record<string, number>; freeBoost?: boolean; }
 export const DEFAULT_MAP: MapInfo = { base: 'arena', sky: 'night', killZ: -3000, ball: true, mode: 'default', rules: DEFAULT_RULES };
@@ -400,7 +401,7 @@ export function setTwist(on: Record<string, number> | undefined, id: string, val
 export function clampRules(r: Partial<Rules> | undefined): Rules {
   const d = DEFAULT_RULES, int = (v: unknown, lo: number, hi: number, x: number) => Math.round(num(v, lo, hi, x));
   return { role: r?.role === 'hide' ? 'hide' : 'seek', hiders: int(r?.hiders, 1, 7, d.hiders), hideTime: int(r?.hideTime, 3, 120, d.hideTime), roundTime: int(r?.roundTime, 10, 1800, d.roundTime),
-    game: r?.game === 'survive' || r?.game === 'goals' || r?.game === 'sumo' ? r.game : 'coins', rivals: int(r?.rivals, 1, 7, d.rivals) };
+    game: r?.game === 'survive' || r?.game === 'goals' || r?.game === 'sumo' || r?.game === 'knockout' || r?.game === 'bullet' ? r.game : 'coins', rivals: int(r?.rivals, 1, 7, d.rivals), lives: int(r?.lives, 1, 9, d.lives) };
 }
 /** `zones`: maps made before modes existed count as time trials when they have a finish line. */
 export function clampMap(m: Partial<MapInfo> | undefined, zones: { kind?: string }[] = []): MapInfo {

@@ -28,13 +28,13 @@ async function fetchWithProgress(url: string): Promise<ArrayBuffer> {
 
 async function boot() {
   try {
-    const sim = await OpenLeagueSim.load(await fetchWithProgress('openleague_sim.wasm'));
+    const bytes = await fetchWithProgress('openleague_sim.wasm'), sim = await OpenLeagueSim.load(bytes); let h = 2166136261; for (const b of new Uint8Array(bytes)) h = Math.imul(h ^ b, 16777619); sim.build = (h >>> 0).toString(36); // friends need the same physics
     bar.style.width = '100%';
     status.textContent = `Physics ready (${sim.backend}, 120 Hz)`;
     const hot = (window as unknown as { claude?: { hot?: { snapshot(f: () => unknown): void; ready?(f: (d: unknown) => void): void; data?: unknown } } }).claude?.hot;
     const begin = (saved: Partial<Settings>) => {
       start.disabled = false;
-      start.textContent = 'Play freeplay';
+      start.textContent = /join=/.test(location.hash) ? 'Join the game' : 'Play freeplay';
       start.focus();
       start.addEventListener('click', () => {
         $('intro').hidden = true;
@@ -42,7 +42,7 @@ async function boot() {
         const game = new Game(sim, canvas, $('hud'), $('menu'), loadSettings(saved));
         hot?.snapshot(() => ({ settings: game.getSaved() }));
         const api = makeApi(game); (window as unknown as { openleague: unknown }).openleague = { sim, game, api }; // for the console and modders
-        game.start(); connectLive(game, api);
+        game.start(); connectLive(game, api); const j = /join=([\w-]+)/.exec(location.hash); if (j) { history.replaceState(null, '', location.pathname + location.search); game.join(j[1]); }
         canvas.focus();
       }, { once: true });
     };

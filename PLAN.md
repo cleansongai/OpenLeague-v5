@@ -125,7 +125,12 @@ Goal: beat the UDK + Kismet + map-loader workflow for custom map makers.
 - [x] Editor HUD: tool rail with number keys, picture inventory in tabs, a right panel only when there's something to show, live mirror mode, box select, paint, erase, saved parts (`web/src/inventory.ts`, `web/src/mirror.ts`, `web/sim/mirror_test.ts`, `web/test_hud_browser.py`)
 - [x] Everything in the stadium presets can be edited: the main ball with full physics (three new `ol_config` fields), and the stadium as separate parts that match the built-in one (`web/src/stadium.ts`, `web/src/mainball.ts`, `web/sim/stadium_test.ts`, `web/test_stadium_browser.py`)
 - [ ] Content packs: extra cars, map sets and themes as ordinary `.olmod` mods you switch on. One program, free packs, no separate editor. Waiting for the go-ahead
-- [ ] Online play with friends (the biggest gap; Hide and Seek needs it most)
+- [x] Knockout: attack, block, grab and throw, lives, shrinking safe zone, bots, three templates and an arena builder (`web/src/knockout.ts`, `web/sim/knockout_test.ts`)
+- [x] Online play with friends: a code or two blocks of text, up to eight, matches, Knockout and free driving on the host's map ([docs/online.md](docs/online.md), `web/test_online_browser.py`)
+- [x] Bullet Ball: a hunting ball you swing back, bots, two templates and an arena builder (`web/src/bullet.ts`)
+- [x] Custom moves: extra dodges, dodge strength and up to six moves made of sliders, for people and bots, online too (`web/src/moves.ts`, `web/sim/bullet_test.ts`, `web/test_bullet_browser.py`)
+- [ ] Custom moves in the MCP server and Lua scripts
+- [ ] Online: Hide and Seek, sumo, coins and race clocks; imported car models; a relay for strict networks
 - [ ] Curved path movers
 - [ ] Per-map leaderboards and thumbnails in the mod directory
 
@@ -145,7 +150,7 @@ Goal: beat the UDK + Kismet + map-loader workflow for custom map makers.
   - Model bots: `.onnx` plus a manifest declaring a standard observation layout and action format. A `pt → onnx` converter script ships with the bot SDK.
   - Script bots: sandboxed Lua/WASM
   - External bots: `.exe` or Python programs as separate local processes over the bot bridge. Aim for RLBot compatibility. Never shareable through the directory.
-- **Multiplayer:** rollback netcode on the deterministic sim; WebRTC in the browser, UDP on desktop
+- **Multiplayer, next step:** dedicated servers and UDP on desktop (host-run games over WebRTC already work)
 - **Rust core becomes the default backend** once it passes parity
 
 ## 5. AssetKit (separate repo, optional, user-run)

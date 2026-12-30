@@ -11,6 +11,10 @@ An open-source, browser-first rocket-car soccer sandbox with physics faithful en
 - **Map editor in the game:** press Tab, drop in a Blender file, press Tab and drive on it. Moving pieces, checkpoints, launchers, teleports ([how to](docs/map-making.md)).
 - **Creative mode:** car builder, live physics panel and sandboxed scripted game modes, all saved as [`.olmod`](docs/mod-format.md) packages.
 - **Sharing:** export/import `.olmod` files now, with a free GitHub-backed mod directory later.
+- **Online with friends:** host, share a six-letter code, play matches or Knockout together ([how to](docs/online.md)).
+- **Knockout:** up to eight cars, three lives, dodge to send them flying, last one wins.
+- **Bullet Ball:** the ball hunts one of you; swing as it arrives to send it at someone else, faster every time.
+- **Custom moves:** dashes, slams, hovers, extra dodges, or a move of your own made from sliders.
 - **Built-in bots** in the browser. Custom bots (ONNX, scripts, external programs) come with the desktop app.
 
 ## Build maps with an AI helper or your own scripts

@@ -6,7 +6,7 @@ import { CarModel, resolveStyle, applyEnvironment } from './render.ts';
 import { DEFAULT_CAMERA } from './camera.ts';
 import { DEFAULT_KEYS, type Controls } from './input.ts';
 import { BODIES, SHADES, ACCENTS, RIMS, FLAMES, DECALS, ACTIONS, hitboxOf, keyLabel, DEFAULT_CREATIVE,
-  type Settings, type CarStyle } from './settings.ts';
+  type ActionId, type Settings, type CarStyle } from './settings.ts';
 import { DIFFICULTIES } from './bots.ts';
 import { BUILT_IN_MAPS, type BuiltInMap } from './maps.ts';
 import { MINI_GAMES } from './rounds.ts';
@@ -16,10 +16,13 @@ import { backupMap, lastMap } from './settings.ts';
 import { addAsset, assetBytes } from './assets.ts';
 import { PHYSICS_PRESETS, PHYSICS_LIMITS, exportMod, importMod, modToText, modFromText, sanitizeCar } from './mod.ts';
 import { EXAMPLE_SCRIPTS } from './script.ts';
+import { brokerSetting, cleanCode } from './net.ts';
+import { cleanName, type Online } from './online.ts';
+import { clampMoves, hasMoves, MAX_MOVES, MOVE_FIELDS, MOVE_LIBRARY, MOVE_SETS, type Move } from './moves.ts';
 
 /** Choices offered in the menu; the editor takes any number. */
 const RULE_VALUES = { hideTime: [10, 15, 20, 30], roundTime: [30, 60, 90, 120, 180, 300] };
-export type Change = 'car' | 'camera' | 'keys' | 'game' | 'match' | 'physics' | 'arena' | 'creative-car' | 'script' | 'mod';
+export type Change = 'car' | 'camera' | 'keys' | 'game' | 'match' | 'physics' | 'arena' | 'creative-car' | 'script' | 'mod' | 'moves';
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
@@ -35,6 +38,7 @@ export class Menu {
   private sub = 'arena';
   private view: GameModeId | null = null; // the mode card that's open
   private preview: Preview | null = null;
+  online: Online | null = null;
   onEdit: () => void = () => {};
   onLearn: (id: string) => void = () => {};
   private modStatus = '';
@@ -47,6 +51,7 @@ export class Menu {
     this.root = root; this.sim = sim; this.s = s; this.controls = controls; this.onChange = onChange;
     root.addEventListener('click', (e) => this.click(e));
     root.addEventListener('input', (e) => this.input(e));
+    root.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.target as HTMLElement).id === 'net-code') { e.preventDefault(); (root.querySelector('[data-net=join]') as HTMLElement | null)?.click(); } });
     root.addEventListener('change', (e) => this.changed(e));
   }
 
@@ -58,7 +63,7 @@ export class Menu {
   }
 
   private render() {
-    const tabs = [['play', 'Play'], ['garage', 'Garage'], ['creative', 'Creative'], ['camera', 'Camera'], ['controls', 'Controls']];
+    const tabs = [['play', 'Play'], ['online', 'Online'], ['garage', 'Garage'], ['creative', 'Creative'], ['camera', 'Camera'], ['controls', 'Controls']];
     this.root.innerHTML = `
       <div class="menu-card" role="dialog" aria-label="Menu">
         <header><nav>${tabs.map(([id, n]) => `<button data-tab="${id}" class="${this.tab === id ? 'on' : ''}">${n}</button>`).join('')}</nav>
@@ -109,6 +114,7 @@ export class Menu {
           <h3>Both modes</h3><div class="toggles">${tg('ballCam', 'Ball cam by default')}${tg('prediction', 'Ball prediction line')}</div>
           <p class="hint">Settings and your loadout are saved in this browser.</p></div></div>`;
     }
+    if (this.tab === 'online') return (this.netHtml = this.onlineBody());
     if (this.tab === 'garage') {
       const c = s.car;
       const swatch = (group: string, colors: string[], sel: number, names?: string[]) =>
@@ -142,9 +148,48 @@ export class Menu {
       <p class="hint">Click a key, then press the new key or mouse button (Esc cancels). Controllers use the standard layout. <button data-keyreset>Reset keys</button></p>`;
     }
     // creative
-    const subs = [['arena', 'Maps'], ['physics', 'Physics'], ['car', 'Car builder'], ['script', 'Mode script'], ['mod', 'Mod file']];
+    const subs = [['arena', 'Maps'], ['physics', 'Physics'], ['moves', 'Moves'], ['car', 'Car builder'], ['script', 'Mode script'], ['mod', 'Mod file']];
     return `<nav class="subnav">${subs.map(([id, n]) => `<button data-sub="${id}" class="${this.sub === id ? 'on' : ''}">${n}</button>`).join('')}</nav>
       <div class="sub">${this.creativeBody()}</div>`;
+  }
+
+  private joinCode = '';
+  /** The online tab changes by itself (people come and go). Don't disturb someone typing. */
+  refreshOnline() {
+    if (!this.open || this.tab !== 'online') return; const a = document.activeElement as HTMLInputElement | null, id = a && this.root.contains(a) ? a.id : '', v = a?.value, box = this.root.querySelector('.menu-body')?.scrollTop ?? 0;
+    // Only the delays changed: write those in and leave the page alone, or it would redraw under someone's pointer.
+    const now = this.onlineBody(), plain = (h: string) => h.replace(/<span>\d+ ms<\/span>|<span><\/span>/g, '');
+    if (this.netHtml && plain(now) === plain(this.netHtml) && this.root.querySelector('.people, .netstatus')) { this.netHtml = now; const t = document.createElement('template'); t.innerHTML = now; const fresh = [...t.content.querySelectorAll('.people span')]; this.root.querySelectorAll('.people span').forEach((e, i) => { e.textContent = fresh[i]?.textContent ?? ''; }); return; }
+    // What someone typed or folded open survives the redraw.
+    this.textOpen = !!(this.root.querySelector('.nettext') as HTMLDetailsElement | null)?.open || this.textOpen; const typed = [...this.root.querySelectorAll<HTMLTextAreaElement>('.nettext textarea:not([readonly])')].map((e) => [e.id, e.value]);
+    this.render(); (this.root.querySelector('.menu-body') as HTMLElement).scrollTop = box; for (const [k, x] of typed) { const e = this.root.querySelector(`#${k}`) as HTMLTextAreaElement | null; if (e) e.value = x; } if (id) { const n = this.root.querySelector(`#${id}`) as HTMLInputElement | null; if (n) { if (v !== undefined && !n.readOnly) n.value = v; n.focus(); } }
+  }
+  private netHtml = '';
+  private onlineBody() {
+    const o = this.online!, web = /^https?:$/.test(location.protocol) && !/^(localhost|127\.|\[?::1)/.test(location.hostname) && !/claude/.test(location.hostname);
+    const you = `<label class="field"><span>Your name</span><input id="net-name" data-netname maxlength="16" placeholder="Player" value="${esc(this.s.name ?? '')}" autocomplete="off"></label>`;
+    const status = `<p class="netstatus" role="status">${o.busy ? esc(o.busy) : o.error ? `<b class="bad">${esc(o.error)}</b>` : ''}</p>`;
+    const people = `<div class="people">${(o.roster.length ? o.roster : [{ name: this.s.name || 'You', team: 0, host: true, ping: 0 }]).map((p) => `<div class="${p.team ? 'or' : 'bl'}"><b>${esc(p.name)}</b><span>${p.host ? 'host' : p.ping ? `${p.ping} ms` : ''}</span></div>`).join('')}</div>`;
+    if (o.role === 'guest') return `<h3>You're in ${esc(o.roster.find((p) => p.host)?.name ?? 'a friend')}'s game</h3>${people}<div class="chips"><button data-net="team">Switch team</button><button data-net="again">Ask for another round</button><button data-net="leave">Leave</button></div><p class="hint">The host picks the map and the rules. Your own maps are safe and come back when you leave.</p>${status}`;
+    const text = `<details class="nettext"${o.inviteText || o.replyText || this.textOpen ? ' open' : ''}><summary>Connect without the code server</summary><p class="hint">Send each other two blocks of text instead, over any chat. Works on the same network without internet, and one invite is good for one friend.</p>
+      ${o.inviteText ? `<h3>1. Send this to your friend</h3><textarea id="net-invite" readonly rows="3">${esc(o.inviteText)}</textarea><div class="chips"><button data-net="copyinvite">Copy</button></div><h3>2. Paste what they send back</h3><textarea id="net-reply" rows="3" placeholder="OL-reply…"></textarea><div class="chips"><button data-net="accept">Connect</button></div>`
+        : o.replyText ? `<h3>Send this back to the host</h3><textarea id="net-answer" readonly rows="3">${esc(o.replyText)}</textarea><div class="chips"><button data-net="copyreply">Copy</button></div><p class="hint">Keep this open. You join as soon as they paste it.</p>`
+        : `<div class="chips"><button data-net="invite">Make an invite (host)</button></div>${o.role === 'off' ? '<h3>Got an invite?</h3><textarea id="net-paste" rows="3" placeholder="OL-invite…"></textarea><div class="chips"><button data-net="answer">Make a reply</button></div>' : ''}`}
+      <label class="field"><span>Own code server</span><input id="net-broker" data-netbroker placeholder="free public one" value="${esc(brokerSetting())}" autocomplete="off"></label></details>`;
+    if (o.role === 'host') return `${o.room ? `<h3>Friends join with this code</h3><div class="code"><b>${o.room.code}</b><button data-net="copycode">${web ? 'Copy link' : 'Copy code'}</button></div><p class="hint">${web ? 'The link opens the game with the code filled in.' : 'They open their own copy of OpenLeague, press Esc, Online, and type it.'}</p>` : ''}
+      <h3>In the game <small>${Math.max(1, o.roster.length)} of 8</small></h3>${people}<p class="hint">Pick what to play in the Play tab: a match (bots fill the empty seats), Knockout, Bullet Ball, or any map to drive around in together. Press Tab to change the map; everyone gets it when you're done.</p><div class="chips"><button data-net="leave">Close the game</button></div>${text}${status}`;
+    return `${you}<div class="cols"><div><h3>Host a game</h3><p class="hint">You get a code. Up to 7 friends can join you.</p><div class="chips"><button data-net="host" class="big">Host a game</button></div></div>
+      <div><h3>Join a friend</h3><div class="join"><input id="net-code" data-netcode maxlength="80" placeholder="CODE" value="${esc(this.joinCode)}" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Code"><button data-net="join" class="big">Join</button></div></div></div>${status}
+      <p class="hint">You play directly with each other: nothing goes through a server of ours, but everyone in a game can see each other's internet address, so play with people you know. The code is looked up on PeerJS's free public server.</p>${text}`;
+  }
+  private textOpen = false;
+  /** Opened from a link with a code in it. */
+  joinWith(code: string) { this.joinCode = cleanCode(code); this.tab = 'online'; this.toggle(true); this.online?.join(this.joinCode); }
+  private netClick(what: string, b: HTMLButtonElement) {
+    const o = this.online!, val = (id: string) => (this.root.querySelector(id) as HTMLTextAreaElement | null)?.value ?? '', copy = (t: string) => { const was = b.textContent; navigator.clipboard?.writeText(t).then(() => { b.textContent = 'Copied'; }, () => { b.textContent = 'Select it and copy'; }); setTimeout(() => { b.textContent = was; }, 1500); };
+    if (what === 'host') o.host(); else if (what === 'join') { this.joinCode = cleanCode(val('#net-code')); o.join(this.joinCode); } else if (what === 'leave') o.leave(); else if (what === 'team' || what === 'again') o.ask(what);
+    else if (what === 'invite') { this.textOpen = true; o.invite(); } else if (what === 'accept') o.accept(val('#net-reply')); else if (what === 'answer') { this.textOpen = true; o.answer(val('#net-paste')); }
+    else if (what === 'copyinvite') copy(o.inviteText); else if (what === 'copyreply') copy(o.replyText); else if (what === 'copycode') { const c = o.room!.code; copy(b.textContent === 'Copy link' ? `${location.origin}${location.pathname}#join=${c}` : c); }
   }
 
   private templates(mode: GameModeId) {
@@ -159,10 +204,29 @@ export class Menu {
       <h3>Hiders <small>${r.role === 'hide' ? 'including you' : 'all bots'}</small></h3>${this.chips('r-hiders', ['1', '2', '3', '4', '5', '6', '7'], r.hiders - 1)}
       <h3>Time to hide</h3>${this.chips('r-hideTime', RULE_VALUES.hideTime.map((v) => `${v} s`), RULE_VALUES.hideTime.indexOf(r.hideTime))}${time(RULE_VALUES.roundTime)}
       <h3>Bot difficulty</h3>${this.chips('difficulty', DIFFICULTIES.map((d) => d.name), diff)}
-      <p class="hint">Touch a car to find it. Bots run when you get close. Everyone else is a bot for now: playing with friends needs online play, which isn't built yet.</p>`;
-    return `<h3>Game</h3>${this.chips('r-game', MINI_GAMES.map((m) => m.name), MINI_GAMES.findIndex((m) => m.id === r.game))}<p class="hint">${MINI_GAMES.find((m) => m.id === r.game)!.blurb}</p>${r.game === 'survive' ? '' : time(RULE_VALUES.roundTime)}${r.game === 'sumo' ? `<h3>Bots</h3>${this.chips('r-rivals', ['1', '2', '3', '4', '5', '6', '7'], r.rivals - 1)}<h3>Bot difficulty</h3>${this.chips('difficulty', DIFFICULTIES.map((q) => q.name), diff)}` : ''}
+      <p class="hint">Touch a car to find it. Bots run when you get close. Everyone else is a bot: Hide and Seek isn't online yet.</p>`;
+    return `<h3>Game</h3>${this.chips('r-game', MINI_GAMES.map((m) => m.name), MINI_GAMES.findIndex((m) => m.id === r.game))}<p class="hint">${MINI_GAMES.find((m) => m.id === r.game)!.blurb}</p>${r.game === 'survive' ? '' : time(RULE_VALUES.roundTime)}${r.game === 'sumo' || r.game === 'knockout' || r.game === 'bullet' ? `${r.game !== 'sumo' ? `<h3>Lives</h3>${this.chips('r-lives', ['1', '2', '3', '5'], [1, 2, 3, 5].indexOf(r.lives))}` : ''}<h3>Bots</h3>${this.chips('r-rivals', ['1', '2', '3', '4', '5', '6', '7'], r.rivals - 1)}<h3>Bot difficulty</h3>${this.chips('difficulty', DIFFICULTIES.map((q) => q.name), diff)}` : ''}
       <p class="hint">Your best result on each map is saved in this browser.</p>`;
   }
+
+  /** Custom moves: ready-made sets, everyday moves, and a card for each move of your own. */
+  private movesBody() {
+    const m = this.s.creative.moves, key = (n: number) => esc(keyLabel(this.s.keys[`move${n}` as ActionId] ?? DEFAULT_KEYS[`move${n}`][0])), same = MOVE_SETS.findIndex((q) => JSON.stringify(clampMoves(q.set)) === JSON.stringify(m));
+    const slide = (id: string, attr: string, label: string, lo: number, hi: number, step: number, v: number, show = String(+v.toFixed(2))) => `<label class="slider"><span>${label}</span><input type="range" id="${id}" ${attr} min="${lo}" max="${hi}" step="${step}" value="${v}"><output>${show}</output></label>`;
+    const pick = (i: number, f: string, v: string | number, of: [string | number, string][]) => `<select id="mv-${i}-${f}" data-mv="${i}" data-f="${f}" aria-label="${f}">${of.map(([k, l]) => `<option value="${k}"${String(k) === String(v) ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
+    const tick = (i: number, f: string, v: boolean, l: string) => `<label class="toggle"><input type="checkbox" id="mv-${i}-${f}" data-mv="${i}" data-f="${f}" ${v ? 'checked' : ''}><span>${l}</span></label>`;
+    const card = (v: Move, i: number) => `<details class="move" data-card="${i}"${this.openMove === i ? ' open' : ''}><summary><kbd>${key(v.key)}</kbd><b>${esc(v.name)}</b></summary>
+      <div class="moverow"><input id="mv-${i}-name" data-mv="${i}" data-f="name" maxlength="20" value="${esc(v.name)}" aria-label="Name">${pick(i, 'key', v.key, [1, 2, 3].map((k) => [k, `Key ${k} (${key(k)})`]))}${pick(i, 'mode', v.mode, [['press', 'On a press'], ['hold', 'While held']])}${pick(i, 'where', v.where, [['any', 'Anywhere'], ['ground', 'On the ground'], ['air', 'In the air']])}${pick(i, 'aim', v.aim, [['level', 'Forward: level'], ['nose', "Forward: car's nose"], ['stick', 'Forward: where you steer']])}</div>
+      <div class="sliders">${MOVE_FIELDS.filter(([f]) => f !== 'uses' || v.mode === 'press').map(([f, l, lo, hi, st]) => slide(`mv-${i}-${f}`, `data-mv="${i}" data-f="${f}"`, l, lo, hi, st, v[f], f === 'uses' && !v[f] ? 'no limit' : f === 'keep' ? `${Math.round(v[f] * 100)}%` : undefined)).join('')}</div>
+      <div class="toggles">${tick(i, 'level', v.level, 'Land it on its wheels')}${tick(i, 'refill', v.refill, 'Gives the dodge back')}</div><div class="chips"><button data-mvdel="${i}">Delete ${esc(v.name)}</button></div></details>`;
+    return `<h3>Sets</h3><div class="chips">${MOVE_SETS.map((q, i) => `<button data-mvset="${i}" class="${i === same ? 'on' : ''}" title="${esc(q.blurb)}">${esc(q.name)}</button>`).join('')}</div>
+      <h3>Jumps and dodges</h3><div class="sliders">${slide('mv-jumps', 'data-mvbase="jumps"', 'Extra dodges in the air', 0, 9, 1, m.jumps)}${slide('mv-dodge', 'data-mvbase="dodge"', 'Dodge strength', 0, 3, 0.1, m.dodge, `${Math.round(m.dodge * 100)}%`)}</div>
+      <h3>Your moves <small>${m.list.length} of ${MAX_MOVES}</small></h3>${m.list.map(card).join('') || '<p class="hint">None yet. Add one, then change anything about it.</p>'}
+      ${m.list.length < MAX_MOVES ? `<h3>Add a move</h3><div class="chips">${MOVE_LIBRARY.map((q, i) => `<button data-mvadd="${i}" title="${esc(q.blurb)}">${esc(q.move.name)}</button>`).join('')}</div>` : ''}
+      <div class="toggles"><label class="toggle"><input type="checkbox" id="mv-bots" data-mvbase="bots" ${m.bots ? 'checked' : ''}><span>Bots use them too</span></label></div>
+      <p class="hint">Moves stay on in every map until you pick Standard, and they go into the mod file. Change the keys under Controls. Jump height, boost and gravity are under Physics.</p>`;
+  }
+  private openMove = -1;
 
   private creativeBody() {
     const cr = this.s.creative;
@@ -180,6 +244,7 @@ export class Menu {
         <div class="sliders">${sliders}</div><div class="toggles">${flags}</div>
         <p class="hint">Changes apply live, deterministically (• = changed from standard). <button data-physreset>Standard physics</button></p>`;
     }
+    if (this.sub === 'moves') return this.movesBody();
     if (this.sub === 'car') {
       const c = cr.car;
       const sl = (k: string, label: string, min: number, max: number, v: number) =>
@@ -216,7 +281,7 @@ export class Menu {
     // mod file
     return `<label class="field"><span>Mod name</span><input id="mod-name" data-modname value="${esc(cr.name)}" maxlength="60"></label>
       <p class="hint">An .olmod holds this physics, arena, custom car and mode script. Contents: ${[
-        Object.keys(cr.physics).length ? 'physics' : '', cr.pieces.length || cr.zones.length ? `map (${cr.pieces.length} pieces, ${cr.zones.length} zones${cr.assets.length ? `, ${cr.assets.length} 3D files` : ''})` : '', cr.car.enabled ? 'custom car' : '', cr.script.trim() ? 'mode script' : '',
+        Object.keys(cr.physics).length ? 'physics' : '', hasMoves(cr.moves) ? 'custom moves' : '', cr.pieces.length || cr.zones.length ? `map (${cr.pieces.length} pieces, ${cr.zones.length} zones${cr.assets.length ? `, ${cr.assets.length} 3D files` : ''})` : '', cr.car.enabled ? 'custom car' : '', cr.script.trim() ? 'mode script' : '',
       ].filter(Boolean).join(', ') || 'nothing yet'}.</p>
       <div class="chips"><button data-export>Export .olmod</button><button data-copymod>Copy as text</button>
         <label class="filebtn">Import .olmod<input type="file" id="mod-file" accept=".olmod,application/zip"></label><button data-resetcreative>Reset creative</button></div>
@@ -243,6 +308,7 @@ export class Menu {
     if (!t) return;
     const s = this.s, cr = s.creative, d = t.dataset;
     if (d.tab) { this.tab = d.tab; this.render(); return; }
+    if (d.net) { this.netClick(d.net, t); return; }
     if (d.sub) { this.sub = d.sub; this.render(); return; }
     if ('close' in d) { this.toggle(false); return; }
     if (d.pick) {
@@ -253,6 +319,7 @@ export class Menu {
         case 'r-hiders': cr.map.rules.hiders = i + 1; this.onChange('match'); break;
         case 'r-hideTime': cr.map.rules.hideTime = RULE_VALUES.hideTime[i]; this.onChange('match'); break;
         case 'r-roundTime': cr.map.rules.roundTime = RULE_VALUES.roundTime[i]; this.onChange('match'); break;
+        case 'r-lives': cr.map.rules.lives = [1, 2, 3, 5][i]; this.onChange('match'); break;
         case 'r-rivals': cr.map.rules.rivals = i + 1; this.onChange('match'); break;
         case 'r-game': cr.map.rules.game = MINI_GAMES[i].id; this.onChange('match'); break;
         case 'mode': { const other = cr.map.mode !== 'default'; if (other) this.load(BUILT_IN_MAPS[0]); s.mode = i ? 'match' : 'freeplay'; this.onChange(other ? 'mod' : 'match'); break; }
@@ -270,6 +337,9 @@ export class Menu {
       this.render(); return;
     }
     if (d.preset) { cr.physics = { ...PHYSICS_PRESETS[Number(d.preset)].physics }; this.onChange('physics'); this.render(); return; }
+    if (d.mvset) { cr.moves = clampMoves(MOVE_SETS[Number(d.mvset)].set); this.openMove = -1; this.onChange('moves'); this.render(); return; }
+    if (d.mvadd) { const used = new Set(cr.moves.list.map((m) => m.key)), key = ([1, 2, 3] as const).find((k) => !used.has(k)) ?? 1; cr.moves = clampMoves({ ...cr.moves, list: [...cr.moves.list, { ...MOVE_LIBRARY[Number(d.mvadd)].move, key }] }); this.openMove = cr.moves.list.length - 1; this.onChange('moves'); this.render(); return; }
+    if (d.mvdel) { cr.moves = { ...cr.moves, list: cr.moves.list.filter((_, i) => i !== Number(d.mvdel)) }; this.openMove = -1; this.onChange('moves'); this.render(); return; }
     if ('physreset' in d) { cr.physics = {}; this.onChange('physics'); this.render(); return; }
     if ('clearmodel' in d) { cr.car = { ...cr.car, model: null, modelName: '' }; this.onChange('creative-car'); this.render(); return; }
     if ('editmap' in d) { this.onEdit(); return; }
@@ -310,13 +380,20 @@ export class Menu {
       clearTimeout(this.scriptTimer);
       this.scriptTimer = setTimeout(() => this.onChange('script'), 600) as unknown as number;
     }
+    if ('netname' in d) this.s.name = cleanName(t.value); if ('netcode' in d) this.joinCode = t.value;
     if ('modname' in d) cr.name = t.value.slice(0, 60);
   }
 
   private changed(e: Event) {
     const t = e.target as HTMLInputElement;
     const d = t.dataset, cr = this.s.creative;
+    if ('netname' in d) { this.s.name = cleanName(t.value); this.onChange('camera'); return; }
+    if ('netbroker' in d) { brokerSetting(t.value); return; }
     if (d.game) { (this.s as unknown as Record<string, boolean>)[d.game] = t.checked; this.onChange('game'); }
+    if (d.mvbase || d.mv) {
+      const v = t.type === 'checkbox' ? t.checked : t.value; if (d.mvbase) cr.moves = clampMoves({ ...cr.moves, [d.mvbase]: v }); else { this.openMove = Number(d.mv); cr.moves = clampMoves({ ...cr.moves, list: cr.moves.list.map((m, i) => (i === this.openMove ? { ...m, [d.f!]: v } : m)) }); }
+      const y = this.root.querySelector('.menu-body')!.scrollTop, id = t.id; this.onChange('moves'); this.render(); this.root.querySelector('.menu-body')!.scrollTop = y; (this.root.querySelector(`#${id}`) as HTMLElement | null)?.focus(); return;
+    }
     if (d.phys) { (cr.physics as Record<string, number>)[d.phys] = Number(t.value); this.onChange('physics'); this.render(); }
     if (d.physflag) { (cr.physics as Record<string, boolean>)[d.physflag] = t.checked; this.onChange('physics'); }
     if (d.carflag) { cr.car = { ...cr.car, enabled: t.checked }; this.onChange('creative-car'); this.render(); }

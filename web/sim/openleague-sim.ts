@@ -95,6 +95,8 @@ interface Exports {
   ol_set_ball(sim: number, body: number): void;
   ol_set_car(sim: number, id: number, car: number): number;
   ol_snapshot(sim: number, buf: number, cap: number): number;
+  ol_get_motion(sim: number, buf: number, cap: number): number;
+  ol_set_motion(sim: number, buf: number, len: number): number;
   ol_restore(sim: number, buf: number, len: number): number;
   ol_state_hash(sim: number): bigint;
   ol_poll_events(sim: number, out: number, cap: number): number;
@@ -161,6 +163,8 @@ function wasiShim(getMemory: () => WebAssembly.Memory) {
 
 /** The loaded WASM module. One module can host many simulations (Arenas). */
 export class OpenLeagueSim {
+  /** Tells builds apart online. Set by the page. */
+  build = '';
   readonly x: Exports;
   private scratch: number; // reusable buffer for state/inputs/events
 
@@ -448,6 +452,17 @@ export class Arena {
     const r = this.m.x.ol_restore(this.sim, p, snap.length);
     this.m.x.ol_free(p);
     if (r !== 0) throw new Error(`restore failed (${r})`);
+  }
+
+  /** Only what moves, for online play: small, and applying it doesn't rebuild the arena. */
+  getMotion(): Uint8Array {
+    const n = this.m.x.ol_get_motion(this.sim, 0, 0), p = this.m.x.ol_alloc(n); this.m.x.ol_get_motion(this.sim, p, n);
+    const out = new Uint8Array(this.m.x.memory.buffer, p, n).slice(); this.m.x.ol_free(p); return out;
+  }
+  /** False when it's from another build, or the cars or balls differ; nothing changes then. */
+  setMotion(b: Uint8Array): boolean {
+    const p = this.m.x.ol_alloc(b.length); new Uint8Array(this.m.x.memory.buffer, p, b.length).set(b);
+    const r = this.m.x.ol_set_motion(this.sim, p, b.length); this.m.x.ol_free(p); return r === 0;
   }
 
   /** Platform-independent hash of the observable state (same value native and WASM). */

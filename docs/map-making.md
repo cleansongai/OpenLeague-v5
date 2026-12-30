@@ -51,10 +51,24 @@ A map carries its mode, so whoever you share it with plays it the way you meant.
 | Time Trials | Start and Finish, checkpoints in between | First Lap, Skyline Run |
 | Hide and Seek | ground to drive on; Hiding spots are optional | Container Yard (you seek), Night City (you hide) |
 | MiniGame: collect the coins | Coins | Coin Rush |
+| MiniGame: Knockout | ground with an edge to fall off, or Reset zones; Starts are optional | Thorn Ring, The Crossing, King of the Hill |
+| MiniGame: Bullet Ball | a floor with Starts and a main ball | The Ring, Pillar Hall |
 | MiniGame: survive | Ball spawners. They aim at the player and speed up | Dodgeball Drop |
 | MiniGame: goal rush | balls and Goals | Goal Rush |
 
-Hide and Seek is played against bots until online play exists. Bots work out where a car can drive from the map's collision, so they handle imported models too, with limits: they don't jump gaps, use launchers or teleports, or ride moving pieces. Use several Starts so cars don't spawn in a row. A hider who sits somewhere no car can drive to gets a warning, then loses the round.
+### Knockout
+Everyone for themselves, three lives each (1 to 9 in the Map panel), up to eight cars with bots in the empty seats. Last car with lives left wins.
+
+- **Dodge into a car** to send it flying. The faster you hit, the farther it goes, and near the end every hit gets stronger.
+- **Dodge backwards** to block. An attack that lands on a block bounces back on the attacker.
+- **Hold powerslide while you dodge** to grab a car; dodge again to throw it.
+- A block stops an attack, an attack beats a grab, a grab beats a block.
+- The safe zone shrinks, so nobody can hide. **Party Arenas > Knockout arena** in the Builders tab makes one for you.
+
+### Bullet Ball
+One ball, and it's after somebody: a red ring marks who. Press the swing key (middle mouse or G) or dodge just as it arrives, and it flies off after whoever your nose points at, 12% faster. Swing too early and you have to wait a second for the next one. Miss and you lose a life; the last car left wins. If the ball gets stuck it comes down from above. **Party Arenas > Bullet Ball arena** makes one: round, square, or with pillars.
+
+Hide and Seek is played against bots for now, even in an online game. Bots work out where a car can drive from the map's collision, so they handle imported models too, with limits: they don't jump gaps, use launchers or teleports, or ride moving pieces. Use several Starts so cars don't spawn in a row. A hider who sits somewhere no car can drive to gets a warning, then loses the round.
 
 Loading a template from the menu keeps the map you were building; "Bring back" returns to it.
 
@@ -75,6 +89,16 @@ After a touch the ball curves towards the goal that team scores in, faster each 
 
 ### Power-ups
 Long Punch, Shockwave, Freeze, Magnet, Trade Places, Grapple, Sticky Car, Twister and Dash. Middle mouse, G or the right stick button uses the one you hold. On maps without a main ball only the ones that act on cars are dealt.
+
+## Custom moves
+Esc, **Creative**, **Moves**. Pick a set (Ninja, Flyer, Bouncy) or build your own, up to six moves on three keys (X, Z and B, or whatever you set under Controls). Two moves can share a key: a jump on the ground and a slam in the air, say.
+
+- **Extra dodges in the air** (0 to 9) and **Dodge strength** (0 to 300%) change the ordinary jump.
+- Each move has a key, *on a press* or *while held*, where it works, which way "forward" is, a push (forward, sideways, up), how much speed it keeps, spins, boost used, a wait, and a limit per trip through the air.
+- *Speed kept* at 0% on a press stops the car dead before the push. On a hold it's a brake: the lower, the harder.
+- Bots use dashes, slams and big jumps too, unless you turn that off.
+
+Moves work in every mode, travel in the `.olmod` file, and friends in an online game get the host's. Best times with moves on are kept apart from those without. Knockout counts its own dodges, so the extra ones don't apply there.
 
 ## Moving pieces
 "Make it move" sends a piece back and forth and/or spins it. Cars ride on moving pieces and get hit by them, and it
@@ -102,5 +126,5 @@ a new record.
 A trigger zone calls `on_enter(zone_name, car_id)` in the mode script (Lua). See `docs/mod-format.md`.
 
 ## Limits today
-One car (or bots in the stadium) only: no online play yet. Rewind is off on maps with zones. Boost pads built into the
+Online play covers matches, Knockout and driving around a map together, not yet the other rounds ([online.md](online.md)). Rewind is off on maps with zones. Boost pads built into the
 stadium can't be moved; use Open world, or add Boost zones.

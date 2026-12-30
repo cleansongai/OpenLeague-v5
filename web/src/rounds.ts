@@ -6,8 +6,13 @@ import { Nav } from './nav.ts';
 
 export interface RoundApi {
   setCar(c: CarState): void;
+  /** The map's main ball. */
+  setBall?(pos: number[], vel: number[]): void;
   removeCar(id: number): void;
-  message(text: string, ms?: number): void;
+  /** `to`: only for the person driving this car. */
+  message(text: string, ms?: number, to?: number): void;
+  /** A ring at a place, for show. */
+  fx?(kind: string, at: number[]): void;
   /** Fire the n-th ball spawner at a point. */
   throwBall(n: number, at: number[]): void;
   /** Is this car touching lava? */
@@ -19,6 +24,8 @@ export interface RoundHud { clock: string; blackout: string | null; }
 export interface Round {
   readonly over: boolean;
   frozen(id: number): boolean;
+  /** Change what a car's driver pressed before the sim gets it. */
+  press?(c: CarState, i: Input): Input;
   bots(cur: SimState): Map<number, Input>;
   tick(cur: SimState, api: RoundApi): void;
   hud(): RoundHud;
@@ -204,6 +211,8 @@ export class HideSeek implements Round {
 
 export interface MiniOptions { game: MiniGameId; roundTime: number; }
 export const MINI_GAMES: { id: MiniGameId; name: string; blurb: string }[] = [
+  { id: 'knockout', name: 'Knockout', blurb: 'Dodge into cars to send them flying. Dodge back to block, hold powerslide while you dodge to grab, dodge again to throw. Last one with lives left wins.' },
+  { id: 'bullet', name: 'Bullet Ball', blurb: 'The ball hunts one of you. Hit the power-up key or dodge just as it arrives to send it at whoever your nose points at, faster every time. Miss and you lose a life.' },
   { id: 'coins', name: 'Collect the coins', blurb: 'Grab every coin before the time runs out. Fastest wins.' },
   { id: 'survive', name: 'Survive', blurb: "Don't get hit by a ball and don't fall off. Longest wins." },
   { id: 'goals', name: 'Goal rush', blurb: 'Put as many balls as you can into the goals before the time runs out. Goals can be worth different points.' },

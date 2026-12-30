@@ -157,6 +157,37 @@ export const COMMANDS: Command[] = [
       for (let i = 0; i < cars; i++) { const t = (i / cars) * 360 - 90; d.zones.push(Z({ kind: 'start', name: `Start ${i + 1}`, x: a.x + Math.cos(t * D) * a.size * 0.36, y: a.y + Math.sin(t * D) * a.size * 0.36, z: a.z, rot: t + 180 })); }
       openWorld(d, false); d.map.mode = 'mini'; d.map.rules.game = 'sumo'; d.map.rules.rivals = a.rivals; d.map.killZ = a.z - 1500 - a.tiers * 260; check(d); return `Sumo platform ready with ${a.rivals} bots`;
     } },
+  { id: 'knockout', mode: 'party', title: 'Knockout arena', button: 'Make the arena', place: true, help: 'A platform for Knockout: dodge into cars to send them flying. The red spikes cost a life.',
+    args: [c('spikes', 'Spikes', true), n('size', 'Width', 5200, 3000, 9000, 100), { id: 'shape', label: 'Shape', type: 'select', options: [['disc', 'Disc'], ['cross', 'Crossing'], ['steps', 'Hill']], def: 'disc' }, n('rivals', 'Bots', 5, 1, 7)],
+    run(d, a) {
+      const s = a.size, pc: Piece[] = [], z: Partial<Zone>[] = [], spike = (x: number, y: number, h = 0) => pc.push(P({ kind: 'pillar', x, y, z: h, w: 130, l: 130, h: 330, color: '#ef4444', lava: true })), ring = (k: number, r: number, f: (x: number, y: number, deg: number) => void, off = 0) => { for (let i = 0; i < k; i++) { const t = (i / k) * 360 + off; f(Math.cos(t * D) * r, Math.sin(t * D) * r, t); } };
+      if (a.shape === 'cross') {
+        const w = s * 0.42; pc.push(block(0, 0, -120, w, s, 120, { color: '#e2e8f0' }), block(-(w / 2 + (s - w) / 4), 0, -120, (s - w) / 2, w, 120, { color: '#cbd5e1' }), block(w / 2 + (s - w) / 4, 0, -120, (s - w) / 2, w, 120, { color: '#cbd5e1' }));
+        pc.push(P({ kind: 'pillar', x: 0, y: 0, z: 0, w: 420, l: 420, h: 260, color: '#7dd3fc' })); if (a.spikes) ring(4, w * 0.62, (x, y) => spike(x * 1.12, y * 1.12, -330), 45);
+        ring(4, s * 0.42, (x, y, t) => z.push({ kind: 'boost', name: 'Boost', x, y, z: 0, power: 50, rot: t }));
+      } else {
+        pc.push(P({ kind: 'pillar', x: 0, y: 0, z: -120, w: s, l: s, h: 120, color: '#e2e8f0' }));
+        if (a.shape === 'steps') { pc.push(P({ kind: 'sphere', x: 0, y: 0, z: 0, w: s * 0.5, l: s * 0.5, h: 260, color: '#fcd34d' })); if (a.spikes) ring(4, s * 0.4, (x, y) => spike(x, y), 45); z.push({ kind: 'boost', name: 'Boost', x: 0, y: 0, z: 255, power: 100 }); }
+        else { ring(3, s * 0.2, (x, y, t) => pc.push(P({ kind: 'wall', x, y, z: 0, w: 620, l: 110, h: 220, rot: t + 90, color: '#7dd3fc' }))); if (a.spikes) ring(6, s * 0.5 + 60, (x, y) => spike(x, y, -80), 30); ring(3, s * 0.33, (x, y) => z.push({ kind: 'boost', name: 'Boost', x, y, z: 0, power: 50 }), 60); }
+      }
+      d.pieces.push(...place(pc, a.x, a.y, a.z, 0)); d.zones = d.zones.filter((q) => q.kind !== 'start');
+      const starts = a.shape === 'cross' ? [[0, 0.4], [0, -0.4], [0.4, 0], [-0.4, 0], [0.1, 0.27], [-0.1, -0.27], [0.27, -0.1], [-0.27, 0.1]] : Array.from({ length: 8 }, (_, i) => [Math.cos(i * 45 * D - 1.18) * 0.38, Math.sin(i * 45 * D - 1.18) * 0.38]);
+      for (const [i, [x, y]] of starts.entries()) z.push({ kind: 'start', name: `Start ${i + 1}`, x: x * s, y: y * s, z: 0, rot: (Math.atan2(-y, -x) * 180) / Math.PI });
+      for (const q of z) d.zones.push(Z({ ...q, name: q.kind === 'start' ? q.name : freshName(d, q.name!), x: a.x + q.x!, y: a.y + q.y!, z: a.z + q.z! }));
+      openWorld(d, false); d.map.mode = 'mini'; d.map.rules.game = 'knockout'; d.map.rules.rivals = a.rivals; d.map.rules.roundTime = 150; d.map.killZ = a.z - 1500; check(d); return `Knockout arena ready with ${a.rivals} bots`;
+    } },
+  { id: 'bullet', mode: 'party', title: 'Bullet Ball arena', button: 'Make the arena', place: true, help: 'A walled floor with one ball that hunts whoever it was sent at. Swing as it arrives to send it on.',
+    args: [n('size', 'Width', 5400, 3000, 9000, 100), { id: 'shape', label: 'Shape', type: 'select', options: [['round', 'Round'], ['square', 'Square'], ['pillars', 'Pillars to hide behind']], def: 'round' }, n('rivals', 'Bots', 5, 1, 7)],
+    run(d, a) {
+      const s = a.size, pc: Piece[] = [], glass = { h: 700, color: '#7dd3fc' }, square = a.shape === 'square';
+      if (square) { pc.push(block(0, 0, -120, s, s, 120, { color: '#e2e8f0' })); for (const [x, y, r] of [[0, 1, 0], [0, -1, 0], [1, 0, 90], [-1, 0, 90]]) pc.push(P({ kind: 'wall', x: x * (s / 2 + 40), y: y * (s / 2 + 40), z: -60, w: s + 160, l: 80, rot: r, ...glass })); }
+      else { pc.push(P({ kind: 'pillar', x: 0, y: 0, z: -120, w: s, l: s, h: 120, color: '#e2e8f0' })); const k = 20, r = s / 2 - 60; for (let i = 0; i < k; i++) { const t = (i / k) * 360; pc.push(P({ kind: 'wall', x: Math.cos(t * D) * r, y: Math.sin(t * D) * r, z: -60, w: Math.ceil(2 * (r + 40) * Math.tan(Math.PI / k) + 20), l: 80, rot: t + 90, ...glass })); } }
+      if (a.shape === 'pillars') for (let i = 0; i < 5; i++) { const t = i * 72 * D; pc.push(P({ kind: 'pillar', x: Math.cos(t) * s * 0.21, y: Math.sin(t) * s * 0.21, z: 0, w: 330, l: 330, h: 520, color: '#c4b5fd' })); }
+      d.pieces.push(...place(pc, a.x, a.y, a.z, 0)); d.zones = d.zones.filter((q) => q.kind !== 'start' && !q.main);
+      for (let i = 0; i < 8; i++) { const t = (i * 45 + 22.5) * D, r = s * (square ? 0.4 : 0.37), x = Math.cos(t) * r, y = Math.sin(t) * r; d.zones.push(Z({ kind: 'start', name: `Start ${i + 1}`, x: a.x + x, y: a.y + y, z: a.z, rot: (Math.atan2(-y, -x) * 180) / Math.PI })); }
+      openWorld(d, true); d.zones.push(Z({ kind: 'ball', name: 'Main ball', main: true, x: a.x, y: a.y, z: a.z + 520, hover: true, ball: { color: '#f43f5e', radius: 80 } as Zone['ball'] }));
+      d.map.mode = 'mini'; d.map.rules.game = 'bullet'; d.map.rules.rivals = a.rivals; d.map.rules.lives = 2; d.map.rules.roundTime = 180; d.map.killZ = a.z - 1200; check(d); return `Bullet Ball arena ready with ${a.rivals} bots`;
+    } },
   { id: 'building', mode: 'party', title: 'Building maker', button: 'Make a building', place: true, help: 'A walled building full of rooms joined by doorways, with things to hide behind. Every room can be reached.',
     args: [n('cols', 'Rooms across', 4, 1, 8), n('rows', 'Rooms deep', 4, 1, 8), n('room', 'Room size', 1100, 600, 3000, 50), n('height', 'Wall height', 520, 200, 2000, 20), n('open', 'Extra doorways', 35, 0, 100, 5, '%'), c('furniture', 'Furniture', true), c('spots', 'Hiding spots', true), seed],
     run(d, a) {

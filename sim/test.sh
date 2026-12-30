@@ -29,6 +29,9 @@ node --experimental-strip-types --no-warnings web/sim/rounds_test.ts build/wasm/
 node --experimental-strip-types --no-warnings web/sim/build_test.ts build/wasm/openleague_sim.wasm
 node --experimental-strip-types --no-warnings web/sim/stadium_test.ts build/wasm/openleague_sim.wasm
 node --experimental-strip-types --no-warnings web/sim/mirror_test.ts
+node --experimental-strip-types --no-warnings web/sim/motion_test.ts build/wasm/openleague_sim.wasm
+node --experimental-strip-types --no-warnings web/sim/knockout_test.ts build/wasm/openleague_sim.wasm
+node --experimental-strip-types --no-warnings web/sim/bullet_test.ts build/wasm/openleague_sim.wasm
 (cd web && node build.mjs) && node --experimental-strip-types --no-warnings mcp/test.ts
 
 N=$(grep FINAL_HASH /tmp/ol_native.txt); W=$(grep FINAL_HASH /tmp/ol_wasm.txt)

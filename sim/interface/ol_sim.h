@@ -163,6 +163,12 @@ OL_EXPORT(ol_set_car)         int         ol_set_car(ol_sim* sim, uint32_t car_i
  * ol_snapshot returns bytes needed; call with buf=NULL to size. ol_restore: 0 ok, <0 error. */
 OL_EXPORT(ol_snapshot)        size_t      ol_snapshot(ol_sim* sim, uint8_t* buf, size_t cap);
 OL_EXPORT(ol_restore)         int         ol_restore(ol_sim* sim, const uint8_t* buf, size_t len);
+/* Light state for online play: only what moves (ball, cars with their timers and controls, extra balls, pads, tick),
+ * no map or config. Applying it doesn't rebuild anything, so it is cheap enough for every packet, but unlike a
+ * snapshot it leaves out contact caches: close to exact, not bit-exact. Same build and same cars and balls only.
+ * ol_get_motion returns bytes needed (buf=NULL to size). ol_set_motion: 0 ok, <0 error (nothing changed). */
+OL_EXPORT(ol_get_motion)      size_t      ol_get_motion(ol_sim* sim, uint8_t* buf, size_t cap);
+OL_EXPORT(ol_set_motion)      int         ol_set_motion(ol_sim* sim, const uint8_t* buf, size_t len);
 OL_EXPORT(ol_state_hash)      uint64_t    ol_state_hash(ol_sim* sim); /* FNV-1a of ol_state; same on every platform */
 
 /* Events since last poll (oldest first). Returns count written. */

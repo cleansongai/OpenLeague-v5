@@ -626,7 +626,7 @@ export class World {
 
     if (this.bursts.length) this.drawBursts(dt);
     // Cars (create/remove models as cars come and go)
-    const seen = new Set<number>();
+    const seen = new Set<number>(), spots = new Map<number, THREE.Vector3>();
     for (const c of cur.cars) {
       seen.add(c.id);
       let model = this.cars.get(c.id);
@@ -646,11 +646,45 @@ export class World {
       const pos = lerpPos(p.body, c.body, alpha);
       const qa = bodyQuat(p.body, new THREE.Quaternion()), qb = bodyQuat(c.body, new THREE.Quaternion());
       const fv = c.body.rot[0] * c.body.vel[0] + c.body.rot[1] * c.body.vel[1] + c.body.rot[2] * c.body.vel[2];
-      model.update(pos, qa.slerp(qb, alpha), fv, boosting.get(c.id) ?? false, c.isDemoed, dt, t);
+      if (this.names.size) spots.set(c.id, pos.clone()); model.update(pos, qa.slerp(qb, alpha), fv, boosting.get(c.id) ?? false, c.isDemoed, dt, t);
       if (!flat) model.hideShadow();
     }
     for (const [id, model] of this.cars) if (!seen.has(id)) { model.dispose(); this.cars.delete(id); this.styleKeys.delete(id); }
+    if (this.dome && this.bare) this.dome.visible = false;
+    { const c = this.prey === null || this.bare ? undefined : cur.cars.find((q) => q.id === this.prey), m = this.preyRing; m.visible = !!c; if (c) { const p = prev.cars.find((q) => q.id === c.id) ?? c; m.position.copy(lerpPos(p.body, c.body, alpha)); m.scale.setScalar(95 + Math.sin(t * 12) * 8); } }
+    if (this.names.size || this.tags.size) this.drawTags(cur.cars, (id) => spots.get(id) ?? null);
     this.pads.update(cur.padActive, t);
+  }
+
+  // ---------- other players ----------
+  private tags = new Map<number, { s: THREE.Sprite; name: string }>(); private names = new Map<number, string>();
+  /** Names to float over cars (everyone's but your own). */
+  setNames(names: Map<number, string>) { this.names = names; }
+  /** Name tags and the safe zone are for playing: the editor hides them. */
+  bare = false;
+  private drawTags(cars: SimState['cars'], at: (id: number) => THREE.Vector3 | null) {
+    for (const [id, t] of this.tags) if (this.bare || this.names.get(id) !== t.name || !cars.some((c) => c.id === id)) { this.scene.remove(t.s); t.s.material.map?.dispose(); t.s.material.dispose(); this.tags.delete(id); }
+    for (const c of cars) {
+      const name = this.bare ? '' : this.names.get(c.id), p = at(c.id); if (!name || !p) continue; let t = this.tags.get(c.id);
+      if (!t) {
+        const tex = canvasTexture(512, 96, (g) => { g.font = '700 46px "Space Grotesk", Inter, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; const w = Math.min(500, g.measureText(name).width + 44); g.fillStyle = 'rgba(8,14,26,.72)'; g.beginPath(); g.roundRect(256 - w / 2, 12, w, 72, 20); g.fill(); g.fillStyle = c.team ? '#ffb26b' : '#8fc4ff'; g.fillText(name, 256, 50, 470); });
+        t = { name, s: new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true, sizeAttenuation: false })) }; t.s.scale.set(0.24, 0.045, 1); t.s.renderOrder = 10; this.scene.add(t.s); this.tags.set(c.id, t);
+      }
+      t.s.position.set(p.x, p.y + 125, p.z); t.s.visible = !c.isDemoed;
+    }
+  }
+  private dome: THREE.Mesh | null = null;
+  /** Bullet Ball: a ring around the car the ball is after. */
+  prey: number | null = null; private made: THREE.Mesh | null = null;
+  private get preyRing() { if (!this.made) { this.made = new THREE.Mesh(new THREE.TorusGeometry(1, 0.04, 8, 40), new THREE.MeshBasicMaterial({ color: 0xf43f5e })); this.made.rotation.x = Math.PI / 2; this.scene.add(this.made); } return this.made; }
+  /** Knockout's safe zone. */
+  setDome(d: { mid: number[]; r: number } | null) {
+    if (!d) { if (this.dome) this.dome.visible = false; return; }
+    if (!this.dome) {
+      this.dome = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 28), new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, vertexShader: 'varying vec3 n; varying vec3 v; varying vec3 o; void main(){ o=position; n=normalize(normalMatrix*normal); vec4 p=modelViewMatrix*vec4(position,1.); v=normalize(-p.xyz); gl_Position=projectionMatrix*p; }',
+        fragmentShader: 'varying vec3 n; varying vec3 v; varying vec3 o; void main(){ float r=pow(1.-abs(dot(normalize(n),normalize(v))),2.); float g=smoothstep(.93,1.,abs(fract(atan(o.z,o.x)*7.64)-.5)*2.)+smoothstep(.93,1.,abs(fract(o.y*8.)-.5)*2.); gl_FragColor=vec4(.35,.75,1.,.05+.35*r+.10*g); }' })); this.scene.add(this.dome);
+    }
+    this.dome.visible = true; toThree(d.mid[0], d.mid[1], d.mid[2], this.dome.position); this.dome.scale.setScalar(d.r);
   }
 
   render(cam: THREE.Camera) { this.renderer.render(this.scene, cam); }

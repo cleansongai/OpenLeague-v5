@@ -4,6 +4,7 @@ import type { Difficulty } from './bots.ts';
 import type { Config } from '../sim/openleague-sim.ts';
 import { clampMap, clampPiece, clampZone, DEFAULT_MAP, type MapInfo, type Piece, type Zone } from './pieces.ts';
 import type { AssetRef } from './assets.ts';
+import { clampMoves, NO_MOVES, type MoveSet } from './moves.ts';
 
 /** Car builder: a custom hitbox on top of a preset, plus an optional imported glTF look. */
 export interface CustomCar {
@@ -20,6 +21,7 @@ export interface CustomCar {
 export interface Creative {
   name: string;
   physics: Partial<Config>;
+  moves: MoveSet;            // custom moves
   map: MapInfo;
   pieces: Piece[];
   zones: Zone[];
@@ -32,6 +34,7 @@ export interface Creative {
 export const DEFAULT_CREATIVE: Creative = {
   name: 'My mod',
   physics: {},
+  moves: NO_MOVES,
   map: { ...DEFAULT_MAP },
   pieces: [],
   zones: [],
@@ -81,7 +84,7 @@ export interface CarStyle { body: BodyId; shade: number; accent: number; rims: n
 export const ACTIONS = [
   ['forward', 'Drive forward'], ['back', 'Reverse'], ['left', 'Steer left'], ['right', 'Steer right'],
   ['jump', 'Jump'], ['boost', 'Boost'], ['slide', 'Powerslide / air roll'], ['rollLeft', 'Air roll left'], ['rollRight', 'Air roll right'],
-  ['ballCam', 'Ball cam'], ['reset', 'Reset'], ['kickoff', 'Kickoff'], ['pause', 'Pause / rewind'], ['pop', 'Pop ball'], ['power', 'Use power-up'],
+  ['ballCam', 'Ball cam'], ['reset', 'Reset'], ['kickoff', 'Kickoff'], ['pause', 'Pause / rewind'], ['pop', 'Pop ball'], ['power', 'Use power-up / swing'], ['move1', 'Custom move 1'], ['move2', 'Custom move 2'], ['move3', 'Custom move 3'],
 ] as const;
 export type ActionId = typeof ACTIONS[number][0];
 
@@ -95,6 +98,7 @@ export interface Settings {
   difficulty: Difficulty;
   matchMinutes: number;
   creative: Creative;
+  name?: string; // shown to friends online
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -120,7 +124,7 @@ export function loadSettings(extra: Partial<Settings> = {}): Settings {
     car,
     camera: { ...DEFAULT_SETTINGS.camera, ...saved.camera, ...extra.camera },
     keys: { ...saved.keys, ...extra.keys },
-    creative: { ...structuredClone(DEFAULT_CREATIVE), ...saved.creative, ...extra.creative, map: clampMap(cr.map, cr.zones),
+    creative: { ...structuredClone(DEFAULT_CREATIVE), ...saved.creative, ...extra.creative, map: clampMap(cr.map, cr.zones), moves: clampMoves(cr.moves),
       pieces: (cr.pieces ?? []).map((p) => clampPiece(p)), zones: (cr.zones ?? []).map((z) => clampZone(z)), assets: cr.assets ?? [],
       car: { ...DEFAULT_CREATIVE.car, ...saved.creative?.car, ...extra.creative?.car } },
   };
