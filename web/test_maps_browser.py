@@ -2,6 +2,7 @@
 (UCX_ collision, OL_ zones), instant play, sharing, saving. Run after: node web/build.mjs"""
 import http.server, threading, functools, pathlib, sys, json, tempfile, numpy as np, trimesh
 from playwright.sync_api import sync_playwright
+from hud_steps import patch
 HERE = pathlib.Path(__file__).parent; DIST, SHOTS, NM = HERE / "dist", HERE / "test-shots", HERE / "node_modules"; SHOTS.mkdir(exist_ok=True)
 class Quiet(http.server.SimpleHTTPRequestHandler):
     extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, ".wasm": "application/wasm", ".js": "text/javascript"}
@@ -21,7 +22,7 @@ sc.add_geometry(trimesh.creation.box((1, 7, 9)), node_name="OL_finish", geom_nam
 glb = pathlib.Path(tempfile.mkdtemp()) / "My Platform.glb"; sc.export(str(glb))
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"])
-    ctx = b.new_context(viewport={"width": 1280, "height": 720}); page = ctx.new_page()
+    ctx = b.new_context(viewport={"width": 1280, "height": 720}); page = ctx.new_page(); patch(page)
     page.on("pageerror", lambda e: errors.append(str(e))); page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
     cdn = "https://cdn.jsdelivr.net/npm/"
     page.route(cdn + "**", lambda r: r.fulfill(path=str(NM / r.request.url[len(cdn):].replace("@0.170.0", "").replace("@0.8.2", "").replace("@0.1.4", "")), content_type="text/javascript"))

@@ -574,8 +574,8 @@ export class World {
   }
 
   /** Everything solid you can put things on: the map's pieces, plus the stadium when it's there. */
-  surfaces(skip: THREE.Object3D | null): THREE.Object3D[] {
-    const list: THREE.Object3D[] = this.map.nodes.filter((n) => n.type === 'piece' && n.obj !== skip).map((n) => n.obj);
+  surfaces(skip: THREE.Object3D | Set<THREE.Object3D> | null): THREE.Object3D[] {
+    const list: THREE.Object3D[] = this.map.nodes.filter((n) => n.type === 'piece' && n.obj !== skip && !(skip instanceof Set && skip.has(n.obj))).map((n) => n.obj);
     return this.stadium.visible ? [...list, this.stadium] : list;
   }
 

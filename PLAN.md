@@ -122,9 +122,10 @@ Goal: beat the UDK + Kismet + map-loader workflow for custom map makers.
 - [x] Seeker ball (bots defend against it) and power-ups (bots use them): `web/src/homing.ts`, `web/src/powers.ts`
 - [x] MCP server and local HTTP API with a live link to the open game (`mcp/server.ts`, `docs/mcp.md`)
 - [x] Hands-on editor tutorial in three levels (`web/src/lessons.ts`, `web/src/tutorial.ts`, `web/test_tutorial_browser.py`)
+- [x] Editor HUD: tool rail with number keys, picture inventory in tabs, a right panel only when there's something to show, live mirror mode, box select, paint, erase, saved parts (`web/src/inventory.ts`, `web/src/mirror.ts`, `web/sim/mirror_test.ts`, `web/test_hud_browser.py`)
 - [ ] Content packs: extra cars, map sets and themes as ordinary `.olmod` mods you switch on. One program, free packs, no separate editor. Waiting for the go-ahead
 - [ ] Online play with friends (the biggest gap; Hide and Seek needs it most)
-- [ ] Moving or removing the stadium's own boost pads; multi-select, prefabs, spline roads; curved path movers
+- [ ] Moving or removing the stadium's own boost pads; curved path movers
 - [ ] Per-map leaderboards and thumbnails in the mod directory
 
 ### → v1.0 release = Phases 0–5, with AssetKit available as an optional download

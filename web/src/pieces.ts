@@ -110,7 +110,7 @@ export const PIECE_KINDS: { kind: PieceKind; name: string; w: number; l: number;
   { kind: 'pillar', name: 'Pillar', w: 300, l: 300, h: 1200, help: 'A round column: an obstacle to weave past. Make it wide and flat for a round platform.' },
   { kind: 'wall', name: 'Wall', w: 1600, l: 120, h: 500, help: 'A thin upright slab for barriers, chicanes and guard rails.' },
   { kind: 'sphere', name: 'Dome', w: 800, l: 800, h: 400, help: 'A smooth round bump. Lower the height for a gentle mound.' },
-  { kind: 'road', name: 'Road', w: 1000, l: 100, h: 60, help: 'A smooth track that follows a line of points and leans into corners. Draw one in the Rings & Races build mode.' },
+  { kind: 'road', name: 'Road', w: 1000, l: 100, h: 60, help: 'A smooth track that follows a line of points and leans into corners. Choose Draw a road to make your own.' },
 ];
 export const ZONE_KINDS: { kind: ZoneKind; name: string; color: string; w: number; l: number; h: number; help: string }[] = [
   { kind: 'start', name: 'Start', color: '#4ade80', w: 200, l: 200, h: 150, help: 'Cars spawn here, facing the arrow.' },

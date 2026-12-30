@@ -7,13 +7,24 @@ cook or load step, and collision is made for you. **T** drops the car where you'
 |---|---|
 | Move around the map | drag with the middle mouse button |
 | Look / fly | hold right mouse, W A S D, Q E down and up, Shift faster, wheel forward |
-| Place | drag a shape, ball or zone from the left panel. It rests on whatever is under the cursor and lines up with nearby pieces |
+| Place | drag a picture from the inventory at the bottom, or click it to add it in the middle. It rests on whatever is under the cursor and lines up with nearby pieces |
 | While dragging | wheel turns it 15°, Shift tilts it to the surface, Ctrl turns snapping off, Esc cancels |
-| Slide | drag a selected object along surfaces |
-| Select | click (click again for what's behind), Esc to clear |
-| Move, rotate, scale | G, R, S, then drag the handles |
+| Slide | drag a selected object along surfaces. Arrow keys nudge it (Shift for up and down, Alt for fine steps), **[** and **]** turn it, **End** sets it on the ground |
+| Select | click (click again for what's behind), Shift+click for more, or drag a box. Esc to clear |
+| Tools on the left | **1** move, **2** turn, **3** size, **4** paint, **5** erase, **M** mirror, **N** snap. G, R and S work too |
 | Duplicate, delete, focus | Shift+D, X, F |
 | Undo, redo | Ctrl+Z, Ctrl+Y |
+| Hide the tools | H |
+
+## Mirror
+**M** repeats everything on the other side as you build: adding, moving, painting and deleting. A see-through blue wall
+shows where the middle is. *Side to side*, *End to end* (goals swap teams), *Four corners*, or *Half turn*, which is the
+fair one for two teams. Things that were there before you switched it on are left alone until you change one that
+already has a twin. Imported 3D files are turned to match but not flipped.
+
+## My parts
+Select one or more things and choose **Save as a part**. It gets a picture in the **My parts** tab and can be dragged
+onto any map, links between its zones included. Parts live in your browser. Imported 3D files are in the same tab.
 
 ## Bringing in a Blender scene
 Export **glTF Binary (.glb)** and drop it on the window. 1 metre = 100 uu, the scene keeps its position, and
@@ -47,8 +58,8 @@ Hide and Seek is played against bots until online play exists. Bots work out whe
 
 Loading a template from the menu keeps the map you were building; "Bring back" returns to it.
 
-## Build modes
-The four buttons at the top left of the editor swap in tools for one kind of map. They came out of looking at what people actually build and film (`docs/creator-notes.md`).
+## Builders
+The **Builders** tab has tools that make whole pieces of a map for you, one set for each kind of map. They came out of looking at what people actually build and film (`docs/creator-notes.md`).
 
 - **Rings & Races**: *Ring run* adds a level of shrinking rings, and the next level carries on from the last ring. *P* drops a single ring where you are, facing where you look. *Draw a road* follows your clicks with a smooth, banked road; *Gates along a road* and *Moving obstacles* turn it into a race or an obstacle run.
 - **Sports & Goals**: *Pitch maker* builds a whole court (basketball, net game, air hockey, four goals, inside out or your own), *Hoop goal* adds one basket, *Fair sides* copies your half to the other team exactly. Goals can be worth more than one point.
@@ -74,7 +85,7 @@ all stays deterministic. At most 64 per map, 50,000 triangles each.
 preset such as Beach ball or Bowling ball). **Ball spawner** drops or fires balls when a car drives into it, when a car
 enters a zone you pick, on a timer, or from Lua with `ol.spawn_ball(name)`. Up to 64 balls per map, counting each
 spawner's limit. Any ball can wear an uploaded 3D model; it's scaled to the ball's width and still rolls as a sphere.
-**Clear** (nothing selected) removes all balls, all objects, or everything. Ctrl+Z brings it back.
+**Clear**, under **Map** at the top, removes all balls, all objects, or everything. Ctrl+Z brings it back.
 
 ## Courses
 Add a Start, numbered Checkpoints and a Finish. The clock starts when the car moves, R returns to the last checkpoint,

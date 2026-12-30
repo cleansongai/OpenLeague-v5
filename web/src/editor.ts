@@ -10,8 +10,10 @@ import { BUILT_IN_MAPS } from './maps.ts';
 import { MINI_GAMES } from './rounds.ts';
 import { assetTriangles } from './assets.ts';
 import { BUILD_MODES, COMMANDS, problems, run, type BuildMode, type Command, type Draft } from './commands.ts';
-import { BALL_PRESETS, GAME_MODES, ballSlots, clampMap, clampPiece, clampZone, localTriangles, MAX_BALLS, PIECE_KINDS, ZONE_KINDS, zoneStyle, type Move, type Piece, type PieceKind, type Rules, type Zone, type ZoneKind } from './pieces.ts';
-import { ACCEPT, importFile } from './assets.ts';
+import { BALL_PRESETS, GAME_MODES, ballSlots, clampMap, clampPiece, clampZone, MAX_BALLS, PIECE_KINDS, ZONE_KINDS, zoneStyle, type Move, type Piece, type PieceKind, type Rules, type Zone, type ZoneKind } from './pieces.ts';
+import { ACCEPT, hydrate, importFile } from './assets.ts';
+import { BUILDER_ICONS, CATEGORIES, drawing, layPart, loadParts, makePart, middle, partPicture, saveParts, shift, TOOL_ICONS, ZONE_ICONS, type Part } from './inventory.ts';
+import { mirrorEdit, mirrorPiece, mirrorZone, MIRRORS, type MirrorMode } from './mirror.ts';
 
 const count = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 /** Drag from the palette (create) or of a selected object (move along surfaces). */
@@ -22,27 +24,11 @@ interface Drag {
   offset: [number, number];         // from the cursor's spot to the object's centre, so it doesn't jump
   x: number; y: number; over: boolean; free: boolean; lean: boolean;
 }
+/** Several objects moving as one: a selected group, or a saved part coming out of the inventory. */
+interface GroupDrag { base: (Piece | Zone)[]; at: V3; d: V3; turn: number; from: V3 | null; before: string; prev: Sel[]; fresh: boolean; x: number; y: number; over: boolean; free: boolean; }
+type Tool = 'paint' | 'erase' | null;
+const PAINTS = ['#e2e8f0', '#64748b', '#1e293b', '#ef4444', '#fb923c', '#facc15', '#22c55e', '#2dd4bf', '#3b82f6', '#a855f7', '#f472b6'];
 const isBall = (z: Zone) => z.kind === 'ball' || z.kind === 'ballspawn';
-
-/** Small shaded drawing of a shape for its tooltip, made from the same triangles you drive on. */
-const drawings = new Map<string, string>();
-function drawing(kind: PieceKind): string {
-  const have = drawings.get(kind); if (have) return have;
-  const k = PIECE_KINDS.find((q) => q.kind === kind)!, t = localTriangles(clampPiece({ kind, w: k.w, l: k.l, h: k.h }));
-  const a = -0.75, e = 0.5, ca = Math.cos(a), sa = Math.sin(a), ce = Math.cos(e), se = Math.sin(e);
-  const view = (x: number, y: number, z: number) => { const u = x * ca - y * sa, v = x * sa + y * ca; return [u, -(z * ce + v * se), v * ce - z * se]; }; // right, down, depth
-  const faces: { d: number; s: number; p: number[][] }[] = []; let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
-  for (let i = 0; i < t.length; i += 9) {
-    const p = [0, 3, 6].map((j) => view(t[i + j], t[i + j + 1], t[i + j + 2]));
-    const ux = t[i + 3] - t[i], uy = t[i + 4] - t[i + 1], uz = t[i + 5] - t[i + 2], vx = t[i + 6] - t[i], vy = t[i + 7] - t[i + 1], vz = t[i + 8] - t[i + 2];
-    const n = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx], len = Math.hypot(...n) || 1;
-    faces.push({ d: p[0][2] + p[1][2] + p[2][2], s: Math.abs(n[2] / len) * 0.55 + Math.abs(n[0] / len) * 0.3 + 0.2, p });
-    for (const q of p) { x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); y0 = Math.min(y0, q[1]); y1 = Math.max(y1, q[1]); }
-  }
-  const f = Math.min(196 / (x1 - x0), 104 / (y1 - y0)), ox = 110 - ((x0 + x1) / 2) * f, oy = 60 - ((y0 + y1) / 2) * f;
-  const svg = `<svg viewBox="0 0 220 120" aria-hidden="true">${faces.sort((p, q) => q.d - p.d).map((g) => { const c = `rgb(${[255, 176, 92].map((v) => Math.round(v * Math.min(1, g.s))).join()})`; return `<path d="M${g.p.map((q) => `${(q[0] * f + ox).toFixed(1)} ${(q[1] * f + oy).toFixed(1)}`).join('L')}Z" fill="${c}" stroke="${c}" stroke-width=".6"/>`; }).join('')}</svg>`;
-  drawings.set(kind, svg); return svg;
-}
 
 export interface EditorHost {
   creative(): Creative;
@@ -64,7 +50,16 @@ export class Editor {
   active = false;
   readonly cam = new THREE.PerspectiveCamera(65, 16 / 9, 8, 80000);
   private root: HTMLElement; private canvas: HTMLCanvasElement; private world: World; private host: EditorHost;
-  private sel: Sel | null = null;
+  /** The selected object. With several selected it's the last one, and `group` has them all. */
+  private one: Sel | null = null; private group: Sel[] = [];
+  private get sel() { return this.one; } private set sel(s: Sel | null) { this.one = s; this.group = []; }
+  private tool: Tool = null; private brush = '#3b82f6';
+  private mirror: MirrorMode | null = null; private lastMirror: MirrorMode | null = null; private quiet = false; private planes = new THREE.Group(); private twins: THREE.Object3D[] = [];
+  private pivot = new THREE.Object3D(); private pivotAt: V3 = [0, 0, 0]; private groupDrag: GroupDrag | null = null;
+  private box: { x0: number; y0: number; x1: number; y1: number; add: boolean } | null = null; private boxEl!: HTMLElement;
+  private cat = 'blocks'; private mapOpen = false; private parts: Part[] = loadParts(); private partName = '';
+  private mouse: { x: number; y: number } | null = null; private hovered: THREE.Object3D | null = null; private stroke: THREE.Object3D | null = null;
+  private html = new Map<string, string>();
   private gizmo: Controls | null = null;
   private mode: 'translate' | 'rotate' | 'scale' = 'translate';
   private snap = true;
@@ -73,13 +68,13 @@ export class Editor {
   private pan: { x: number; y: number; depth: number; height: number } | null = null;
   private yaw = -Math.PI / 2; private pitch = -0.45; private speed = 2600;
   private undoStack: string[] = []; private redoStack: string[] = []; private before = '';
-  private outline: THREE.BoxHelper | null = null;
+  private outlines: THREE.BoxHelper[] = [];
   private ray = new THREE.Raycaster();
   private downAt: { x: number; y: number } | null = null;
   private busy = '';
   private tip = document.createElement('div');
   private hint = document.createElement('div');
-  private arm: { x: number; y: number; piece?: PieceKind; zone?: ZoneKind } | null = null;
+  private arm: { x: number; y: number; piece?: PieceKind; zone?: ZoneKind; part?: number; group?: boolean } | null = null;
   private drag: Drag | null = null;
   private level = 0;                 // height of the last surface dragged over, for placing past its edge
   private guides: THREE.BoxHelper[] = [];
@@ -94,6 +89,8 @@ export class Editor {
   constructor(root: HTMLElement, canvas: HTMLCanvasElement, world: World, host: EditorHost) {
     this.root = root; this.canvas = canvas; this.world = world; this.host = host;
     this.cam.position.set(0, 1800, -3800);
+    root.innerHTML = `<div class="ed-bar" role="toolbar" aria-label="Editor"></div><div class="ed-rail" role="toolbar" aria-label="Tools" aria-orientation="vertical"></div><div class="ed-strip"></div><div class="ed-side ed-add"></div><div class="ed-side ed-ins"></div><div class="ed-dock"></div><div id="ed-box" hidden></div>`;
+    this.boxEl = root.querySelector('#ed-box')!; world.scene.add(this.pivot, this.planes); this.planes.visible = false;
     root.addEventListener('click', (e) => this.click(e));
     root.addEventListener('change', (e) => this.changed(e));
     root.addEventListener('toggle', (e) => { const t = e.target as HTMLDetailsElement; if (!t.isConnected || !t.dataset?.tool) return; if (t.open) this.openTools.add(t.dataset.tool); else this.openTools.delete(t.dataset.tool); }, true);
@@ -108,27 +105,38 @@ export class Editor {
       if (e.button === 1) { e.preventDefault(); this.pan = { x: e.clientX, y: e.clientY, ...this.grab(e.clientX, e.clientY) }; canvas.setPointerCapture(e.pointerId); canvas.style.cursor = 'grabbing'; }
       if (e.button === 0 && !this.gizmo?.axis) {
         this.downAt = { x: e.clientX, y: e.clientY };
-        const top = this.nodeAt(e.clientX, e.clientY); if (this.sel && top && top === this.node()) this.arm = { x: e.clientX, y: e.clientY };
+        const top = this.nodeAt(e.clientX, e.clientY);
+        if (this.tool === 'paint') { this.stroke = null; this.paint(top); }
+        else if (!this.tool && !this.road && top && this.nodes().includes(top)) this.arm = { x: e.clientX, y: e.clientY, group: this.group.length > 0 };
       }
     });
     // Drag from the palette, or drag the selected object. A press without movement is still an ordinary click.
     root.addEventListener('pointerdown', (e) => {
-      const b = (e.target as HTMLElement).closest?.('[data-add],[data-zone]') as HTMLElement | null;
-      if (this.active && b && e.button === 0 && e.pointerType !== 'touch') this.arm = { x: e.clientX, y: e.clientY, piece: b.dataset.add as PieceKind, zone: b.dataset.zone as ZoneKind };
+      const b = (e.target as HTMLElement).closest?.('[data-add],[data-zone],[data-part]') as HTMLElement | null;
+      if (this.active && b && e.button === 0 && e.pointerType !== 'touch') this.arm = { x: e.clientX, y: e.clientY, piece: b.dataset.add as PieceKind, zone: b.dataset.zone as ZoneKind, part: b.dataset.part ? Number(b.dataset.part) : undefined };
     });
     addEventListener('pointermove', (e) => {
-      if (!this.arm && !this.drag) return;
+      if (!this.arm && !this.drag && !this.groupDrag) return;
       if (!(e.buttons & 1)) { this.arm = null; this.endDrag(false); return; }
-      if (this.arm && Math.hypot(e.clientX - this.arm.x, e.clientY - this.arm.y) > 6) { const a = this.arm; this.arm = null; this.beginDrag(a); }
-      const d = this.drag; if (!d) return;
-      d.x = e.clientX; d.y = e.clientY; d.free = e.ctrlKey || e.metaKey; d.lean = e.shiftKey; d.over = document.elementFromPoint(e.clientX, e.clientY) === this.canvas;
+      if (this.arm && Math.hypot(e.clientX - this.arm.x, e.clientY - this.arm.y) > 6) { const a = this.arm; this.arm = null; if (a.group || a.part !== undefined) this.beginGroup(a); else this.beginDrag(a); }
+      const d = this.drag ?? this.groupDrag; if (!d) return;
+      d.x = e.clientX; d.y = e.clientY; d.free = e.ctrlKey || e.metaKey; if ('lean' in d) d.lean = e.shiftKey; d.over = document.elementFromPoint(e.clientX, e.clientY) === this.canvas;
     });
-    addEventListener('pointerup', (e) => { if (e.button !== 0) return; this.arm = null; if (this.noClickUntil > performance.now()) this.noClickUntil = performance.now() + 80; if (this.drag) { this.noClickUntil = performance.now() + 80; this.downAt = null; this.endDrag(this.drag.over); } }, true);
+    addEventListener('pointerup', (e) => { if (e.button !== 0) return; this.arm = null; if (this.noClickUntil > performance.now()) this.noClickUntil = performance.now() + 80; const g = this.drag ?? this.groupDrag; if (g) { this.noClickUntil = performance.now() + 80; this.downAt = null; this.endDrag(g.over); } }, true);
     addEventListener('pointercancel', () => { this.arm = null; this.endDrag(false); });
     addEventListener('keyup', (e) => this.dragKeys(e), true);
-    addEventListener('wheel', (e) => { if (!this.drag) return; e.preventDefault(); e.stopImmediatePropagation(); this.drag.turn += Math.sign(e.deltaY || e.deltaX) * 15; }, { passive: false, capture: true });
+    addEventListener('wheel', (e) => { const g = this.drag ?? this.groupDrag; if (!g) return; e.preventDefault(); e.stopImmediatePropagation(); g.turn += Math.sign(e.deltaY || e.deltaX) * 15; }, { passive: false, capture: true });
     this.hint.id = 'ed-hint'; this.hint.hidden = true; document.body.append(this.hint);
+    canvas.addEventListener('pointerleave', () => { this.mouse = null; });
     canvas.addEventListener('pointermove', (e) => {
+      this.mouse = { x: e.clientX, y: e.clientY };
+      if (this.active && this.downAt && (e.buttons & 1) && !this.arm && !this.drag && !this.groupDrag && !this.gizmo?.dragging && !this.road) {
+        if (this.tool === 'paint') this.paint(this.nodeAt(e.clientX, e.clientY));
+        else if (!this.tool && (this.box || Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) > 6)) {
+          this.box = { x0: Math.min(e.clientX, this.downAt.x), y0: Math.min(e.clientY, this.downAt.y), x1: Math.max(e.clientX, this.downAt.x), y1: Math.max(e.clientY, this.downAt.y), add: e.shiftKey };
+          const b = this.box; this.boxEl.hidden = false; Object.assign(this.boxEl.style, { left: `${b.x0}px`, top: `${b.y0}px`, width: `${b.x1 - b.x0}px`, height: `${b.y1 - b.y0}px` });
+        }
+      }
       if (this.pan && (!this.active || !(e.buttons & 4))) this.endPan();
       if (this.active && this.pan) { this.panTo(e.clientX, e.clientY); this.pan.x = e.clientX; this.pan.y = e.clientY; return; }
       if (!this.active || !this.look) return;
@@ -139,7 +147,8 @@ export class Editor {
       if (e.button === 1) this.endPan();
       if (!this.active) return;
       if (e.button === 2) this.look = null;
-      if (e.button === 0 && this.downAt && Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) < 5) if (this.road) this.roadPoint(e.clientX, e.clientY); else this.pick(e.clientX, e.clientY);
+      if (e.button === 0 && this.downAt && Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) < 5) if (this.road) this.roadPoint(e.clientX, e.clientY); else if (this.tool === 'erase') this.erase(e.clientX, e.clientY); else if (this.tool !== 'paint') this.pick(e.clientX, e.clientY, e.shiftKey || e.ctrlKey || e.metaKey);
+      if (e.button === 0 && this.box) this.endBox();
       this.downAt = null;
     });
     canvas.addEventListener('wheel', (e) => { if (!this.active) return; e.preventDefault(); this.move(new THREE.Vector3(0, 0, -Math.sign(e.deltaY) * this.speed * 0.12)); }, { passive: false });
@@ -165,14 +174,14 @@ export class Editor {
   // ---------------- build modes ----------------
   private args(cmd: Command) { const v = (this.vals[cmd.id] ??= {}); for (const a of cmd.args) if (!a.hidden && !(a.id in v)) v[a.id] = a.def; return v; }
   /** Something is on the cursor or a gizmo is held. */
-  get dragging() { return !!this.drag || !!this.gizmo?.dragging; }
+  get dragging() { return !!this.drag || !!this.groupDrag || !!this.gizmo?.dragging; }
   /** What a lesson can check. */
   lessonState() { return { ...this.did, build: this.build as string, drawing: !!this.road, checked: !!this.report, selected: this.item() ?? null, open: (tool: string) => this.openTools.has(tool) }; }
   resetCounts() { this.did = { looked: 0, flew: 0, panned: 0, undone: 0 }; }
   /** A clean slate: another map, nothing to undo into, camera at a place (sim axes, degrees). */
   begin(cam?: { pos: number[]; yaw: number; pitch: number }) {
     if (this.road) { this.road.dots.forEach((d) => this.world.scene.remove(d)); this.road = null; }
-    this.undoStack.length = this.redoStack.length = 0; this.sel = null; this.build = 'free'; this.mode = 'translate'; this.applyMode();
+    this.undoStack.length = this.redoStack.length = 0; this.sel = null; this.build = 'free'; this.mode = 'translate'; this.tool = null; this.mapOpen = false; this.setMirror(null); this.applyMode();
     if (cam) { toThree(cam.pos[0], cam.pos[1], cam.pos[2], this.cam.position); this.yaw = (cam.yaw * Math.PI) / 180; this.pitch = (cam.pitch * Math.PI) / 180; }
     this.refresh(); this.panel(); this.attach();
   }
@@ -183,10 +192,12 @@ export class Editor {
       if (cmd.id === 'ring') { const p = this.cam.position, d = this.dir(); Object.assign(raw, { x: p.x + d.x * 500, y: p.z + d.z * 500, z: p.y + d.y * 500, facing: (this.yaw * 180) / Math.PI, climb: (this.pitch * 180) / Math.PI }); }
     }
     if (['gates', 'obstacles'].includes(cmd.id) && this.sel?.type === 'piece' && (this.item() as Piece).kind === 'road') raw.piece = this.sel.index;
+    this.quiet = !['ring', 'hoop'].includes(cmd.id); // whole builds have their own idea of symmetry
     try { let msg = ''; this.edit(() => { msg = run(this.c as unknown as Draft, cmd.id, raw, { assets: assetTriangles }); this.sel = null; this.report = null; }); this.host.toast(msg, 3000); if (empty && this.c.pieces.length) this.overview(); }
     catch (e) { this.host.toast((e as Error).message, 5000); }
+    this.quiet = false;
   }
-  private startRoad() { this.sel = null; this.attach(); this.road = { base: this.snapshot(), points: [], dots: [], closed: false }; this.level = Math.max(this.level, 0); this.panel(); }
+  private startRoad() { this.tool = null; this.sel = null; this.attach(); this.road = { base: this.snapshot(), points: [], dots: [], closed: false }; this.level = Math.max(this.level, 0); this.panel(); }
   private roadPoint(x: number, y: number) {
     const r = this.road!, n = this.world.map.nodes.find((q) => r.points.length > 1 && q.type === 'piece' && q.index === this.c.pieces.length - 1)?.obj ?? null, s = this.surfaceAt(x, y, n), rise = Number(this.args(COMMANDS.find((q) => q.id === 'road')!).rise ?? 0), last = r.points[r.points.length - 1];
     let p: V3 | null = s && s.normal[2] > 0.4 && !last ? [s.point[0], s.point[1], s.point[2] + 5] : null;
@@ -228,7 +239,7 @@ export class Editor {
   }
 
   async open(at?: { pos: [number, number, number]; yaw: number }) {
-    this.active = true; this.root.hidden = false; document.body.classList.add('editing');
+    this.active = true; this.planes.visible = !!this.mirror; this.root.hidden = false; document.body.classList.add('editing');
     if (at) {
       const back = (at.yaw * Math.PI) / 180;
       this.cam.position.copy(toThree(at.pos[0] - Math.cos(back) * 900, at.pos[1] - Math.sin(back) * 900, at.pos[2] + 500));
@@ -238,7 +249,7 @@ export class Editor {
     if (!this.gizmo) {
       const { TransformControls } = await import('three/addons/controls/TransformControls.js');
       const g = new TransformControls(this.cam, this.canvas) as unknown as Controls;
-      g.addEventListener('dragging-changed', (e) => { this.world.map.held = e.value ? this.node() : null; if (e.value) this.before = this.snapshot(); else this.commitGizmo(); });
+      g.addEventListener('dragging-changed', (e) => { this.world.map.held = new Set(e.value ? this.nodes() : []); if (e.value) { this.before = this.snapshot(); this.pivotAt = [this.pivot.position.x, this.pivot.position.z, this.pivot.position.y]; } else if (this.group.length) this.commitGroup(); else this.commitGizmo(); });
       this.gizmo = g; this.world.scene.add(g.getHelper()); this.applyMode();
     }
     if (this.active) this.attach();
@@ -246,16 +257,19 @@ export class Editor {
   close() {
     this.arm = null; this.endDrag(false);
     this.active = false; this.root.hidden = true; this.tip.hidden = true; document.body.classList.remove('editing'); this.keys.clear(); this.look = null; this.endPan();
-    this.gizmo?.detach(); this.setOutline(null);
+    this.gizmo?.detach(); this.setOutline(); this.planes.visible = false; this.clearTwins(); this.box = null; this.boxEl.hidden = true; this.hovered = null;
   }
   /** Tooltip beside the button: a drawing of the shape, what it's for and its starting size. */
   private showTip(t: HTMLElement) {
     const [type, kind] = t.dataset.tip!.split(':'); let html = '';
     if (type === 'piece') { const k = PIECE_KINDS.find((q) => q.kind === kind)!; html = `${drawing(k.kind)}<b>${k.name}</b><p>${k.help}</p><small>Starts at ${k.w} × ${k.l} × ${k.h} uu. A car is about 118 long and 36 tall.</small>`; }
     else if (type === 'zone') { const k = zoneStyle(kind as ZoneKind); html = `<b style="color:${k.color}">${k.name}</b><p>${k.help}</p>`; }
+    else if (type === 'part') { const q = this.parts[Number(kind)]; if (!q) return; html = `${partPicture(q)}<b>${esc(q.name)}</b><p>${count(q.pieces.length, 'shape')}, ${count(q.zones.length, 'zone')}. Drag it onto any map.</p>`; }
     else html = `<p>${esc(t.dataset.tip!)}</p>`;
     this.tip.innerHTML = html; this.tip.hidden = false;
-    const r = t.getBoundingClientRect(), side = t.closest('.ed-side')?.getBoundingClientRect() ?? r, w = this.tip.offsetWidth, h = this.tip.offsetHeight;
+    const r = t.getBoundingClientRect(), dock = t.closest('.ed-dock')?.getBoundingClientRect();
+    if (dock || t.closest('.ed-bar,.ed-strip')) { const w = this.tip.offsetWidth; this.tip.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2))}px`; this.tip.style.top = `${dock ? Math.max(8, dock.top - this.tip.offsetHeight - 8) : r.bottom + 10}px`; return; }
+    const side = t.closest('.ed-side,.ed-rail')?.getBoundingClientRect() ?? r, w = this.tip.offsetWidth, h = this.tip.offsetHeight;
     this.tip.style.left = `${side.left < innerWidth / 2 ? Math.min(side.right + 8, innerWidth - w - 8) : Math.max(8, side.left - w - 8)}px`;
     this.tip.style.top = `${Math.max(8, Math.min(innerHeight - h - 8, r.top + r.height / 2 - h / 2))}px`;
   }
@@ -298,17 +312,24 @@ export class Editor {
     if (!typing) this.move(new THREE.Vector3(((k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0)) * d, ((k.has('KeyE') ? 1 : 0) - (k.has('KeyQ') ? 1 : 0)) * d, ((k.has('KeyS') ? 1 : 0) - (k.has('KeyW') ? 1 : 0)) * d));
     this.cam.lookAt(this.cam.position.clone().add(this.dir()));
     if (this.drag) this.dragFrame();
-    this.outline?.update();
+    if (this.groupDrag) this.groupFrame(); else if (this.group.length && this.gizmo?.dragging) this.poseGroup(this.members().map((m) => this.at(m)!), ...this.pivotMove());
+    this.hover(); this.showTwins();
+    this.outlines.forEach((o) => o.update());
     // Moving pieces rest while something is selected or dragged, so there's something still to hold
-    this.world.map.update(this.sel || this.drag ? null : time * 120, this.cam.position.clone().addScaledVector(this.dir(), 1500), this.cam.position, null);
+    this.world.map.update(this.sel || this.drag || this.groupDrag ? null : time * 120, this.cam.position.clone().addScaledVector(this.dir(), 1500), this.cam.position, null);
   }
 
   // ---------------- data ----------------
   private snapshot() { const { pieces, zones, map, assets } = this.c; return JSON.stringify({ pieces, zones, map, assets }); }
-  get midAction() { return !!this.road || !!this.drag || !!this.gizmo?.dragging; }
+  get midAction() { return !!this.road || !!this.drag || !!this.groupDrag || !!this.gizmo?.dragging; }
   private edit(f: () => void) { const b = this.snapshot(); f(); this.record(b); this.refresh(); this.panel(); this.attach(); }
   private record(before: string) {
     if (before === this.snapshot()) return;
+    if (this.mirror && !this.quiet) {
+      const c = this.c; let n = c.zones.length; mirrorEdit(JSON.parse(before), c, this.mirror, (z) => `${zoneStyle(z.kind).name} ${++n}`);
+      while (ballSlots(c.zones).length > MAX_BALLS) c.zones.splice(c.zones.findLastIndex(isBall), 1);
+      if (this.sel && !this.item()) this.sel = null;
+    }
     this.undoStack.push(before); if (this.undoStack.length > 200) this.undoStack.shift();
     this.redoStack.length = 0; this.host.save();
   }
@@ -318,13 +339,22 @@ export class Editor {
     to.push(this.snapshot()); Object.assign(this.c, JSON.parse(s)); this.sel = null; this.host.save(); this.refresh(); this.panel(); this.attach();
   }
   refresh() { this.report = null; this.gizmo?.detach(); const c = this.c; this.world.setMap(c.pieces, c.zones, c.map, true); }
-  private item(): Piece | Zone | null { return this.sel ? (this.sel.type === 'piece' ? this.c.pieces[this.sel.index] : this.c.zones[this.sel.index]) ?? null : null; }
-  private node() { return this.sel ? this.world.map.nodes.find((n) => n.type === this.sel!.type && n.index === this.sel!.index)?.obj ?? null : null; }
-  private setOutline(o: THREE.Object3D | null) {
-    if (this.outline) { this.world.scene.remove(this.outline); this.outline.dispose(); this.outline = null; }
-    if (o) { this.outline = new THREE.BoxHelper(o, 0xffb020); this.world.scene.add(this.outline); }
+  private at(s: Sel | null): Piece | Zone | null { return s ? (s.type === 'piece' ? this.c.pieces[s.index] : this.c.zones[s.index]) ?? null : null; }
+  private item() { return this.at(this.sel); }
+  private members(): Sel[] { return this.group.length ? this.group : this.sel ? [this.sel] : []; }
+  private nodes() { return this.members().map((m) => this.nodeOf(m)).filter((n) => !!n) as THREE.Object3D[]; }
+  private nodeOf(s: Sel) { return this.world.map.nodes.find((n) => n.type === s.type && n.index === s.index)?.obj ?? null; }
+  private node() { return this.sel ? this.nodeOf(this.sel) : null; }
+  private setOutline(...o: THREE.Object3D[]) {
+    this.outlines.forEach((q) => { this.world.scene.remove(q); q.dispose(); });
+    this.outlines = o.map((q) => { const l = new THREE.BoxHelper(q, this.tool === 'erase' ? 0xf87171 : 0xffb020); this.world.scene.add(l); return l; });
   }
-  private attach() { const n = this.node(); this.setOutline(n); if (!this.gizmo) return; if (n) { this.gizmo.attach(n); this.applyMode(); } else this.gizmo.detach(); }
+  private attach() {
+    const n = this.nodes(); this.hovered = null; this.setOutline(...n); if (!this.gizmo) return; this.gizmo.detach(); if (!n.length || this.tool) return;
+    if (this.group.length) { if (this.mode === 'scale') return; toThree(...middle(this.members().map((m) => this.at(m)!)), this.pivot.position); this.pivot.quaternion.identity(); this.pivot.updateMatrixWorld(true); this.gizmo.attach(this.pivot); }
+    else this.gizmo.attach(n[0]);
+    this.applyMode();
+  }
   private applyMode() {
     const g = this.gizmo; if (!g) return;
     g.setMode(this.mode); g.setSpace(this.mode === 'translate' ? 'world' : 'local');
@@ -354,18 +384,128 @@ export class Editor {
     this.ray.setFromCamera(new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1), this.cam); this.ray.params.Line = { threshold: 15 };
     return this.ray.intersectObjects(this.world.map.group.children, true);
   }
-  private pick(x: number, y: number) {
+  private pick(x: number, y: number, add = false) {
     const found: Sel[] = [];
     for (const h of this.hit(x, y)) { let o: THREE.Object3D | null = h.object; while (o && !o.userData.node) o = o.parent; if (o && !found.some((f) => f.type === o!.userData.node.type && f.index === o!.userData.node.index)) found.push(o.userData.node); }
+    if (add) { if (found.length) this.toggle(found[0]); return; }
     // Clicking the same spot again steps through what's behind
-    const i = found.findIndex((f) => this.sel && f.type === this.sel.type && f.index === this.sel.index);
+    const i = this.group.length ? -1 : found.findIndex((f) => this.sel && f.type === this.sel.type && f.index === this.sel.index);
     this.sel = found.length ? found[(i + 1) % found.length] : null; this.panel(); this.attach();
+  }
+
+  // ---------------- several at once ----------------
+  private select(list: Sel[]) { this.sel = list[list.length - 1] ?? null; if (list.length > 1) this.group = list; this.panel(); this.attach(); }
+  private toggle(s: Sel) { const m = this.members(), rest = m.filter((q) => q.type !== s.type || q.index !== s.index); this.select(rest.length < m.length ? rest : [...m, s]); }
+  private endBox() {
+    const b = this.box!, v = new THREE.Vector3(), r = this.canvas.getBoundingClientRect(); this.box = null; this.boxEl.hidden = true; this.cam.updateMatrixWorld(true);
+    const inside = this.world.map.nodes.filter((n) => { // most of it has to be in the box, so a floor under everything isn't swept up
+      const s = new THREE.Box3().setFromObject(n.obj); let hits = 0; if (s.isEmpty()) return false;
+      for (let i = 0; i < 9; i++) {
+        if (i < 8) v.set(i & 1 ? s.max.x : s.min.x, i & 2 ? s.max.y : s.min.y, i & 4 ? s.max.z : s.min.z); else s.getCenter(v);
+        v.project(this.cam); const x = r.left + ((v.x + 1) / 2) * r.width, y = r.top + ((1 - v.y) / 2) * r.height, ok = v.z < 1 && x > b.x0 && x < b.x1 && y > b.y0 && y < b.y1;
+        if (i < 8) hits += ok ? 1 : 0; else return ok && hits >= 4;
+      }
+      return false;
+    }).map((n) => ({ type: n.type, index: n.index }) as Sel);
+    const keep = b.add ? this.members() : []; this.select([...keep, ...inside.filter((s) => !keep.some((k) => k.type === s.type && k.index === s.index))]);
+  }
+  private pose(n: THREE.Object3D, it: Piece | Zone) { toThree(it.x, it.y, it.z, n.position); if ('name' in it) n.rotation.set(0, (-it.rot * Math.PI) / 180, 0); else n.quaternion.copy(pieceQuat(it)); }
+  /** Show the group moved by d and turned around p, without touching the map yet. */
+  private poseGroup(base: (Piece | Zone)[], p: V3, d: V3, turn: number) { this.members().forEach((m, i) => { const n = this.nodeOf(m); if (n && base[i]) { this.pose(n, shift(base[i], p, d, turn)); n.updateMatrixWorld(true); } }); }
+  private pivotMove(): [V3, V3, number] { const p = this.pivot.position, q = this.pivot.quaternion, a = this.pivotAt; return [a, [p.x - a[0], p.z - a[1], p.y - a[2]], (-2 * Math.atan2(q.y, q.w) * 180) / Math.PI]; }
+  private put(list: Sel[], p: V3, d: V3, turn: number, base = list.map((m) => this.at(m)!)) { list.forEach((m, i) => { (m.type === 'piece' ? this.c.pieces : this.c.zones)[m.index] = shift(base[i], p, d, turn) as Piece & Zone; }); }
+  private commitGroup() { this.put(this.members(), ...this.pivotMove()); this.record(this.before); this.refresh(); this.panel(); this.attach(); }
+  /** Move whatever is selected by an exact amount and/or turn it on the spot. */
+  private nudge(d: V3, turn = 0) {
+    const m = this.members(); if (!m.length) return; const g = this.group, p = m.length === 1 ? this.at(m[0])! : null;
+    this.edit(() => { this.put(m, p ? [p.x, p.y, p.z] : middle(m.map((q) => this.at(q)!)), d, turn); }); if (g.length) this.group = g;
+  }
+  /** Drop the selection onto whatever is below it. */
+  private ground() {
+    const m = this.members(), items = m.map((q) => this.at(q)!); if (!items.length) return; const [x, y, z] = middle(items), skip = new Set(this.nodes());
+    const from = z + Math.max(...items.map((i) => i.h)); this.ray.set(toThree(x, y, from), new THREE.Vector3(0, -1, 0));
+    const h = this.ray.intersectObjects(this.world.surfaces(skip), true)[0], to = h ? h.point.y : this.c.map.base === 'arena' ? 0 : null;
+    if (to === null) { this.host.toast('There is nothing below it to stand on'); return; } this.nudge([0, 0, Math.round((to - z) * 100) / 100]);
+  }
+  private beginGroup(a: { x: number; y: number; part?: number }) {
+    const before = this.snapshot(), prev = this.members(), fresh = a.part !== undefined; this.tip.hidden = true;
+    if (fresh) { if (!this.lay(this.parts[a.part!], [0, 0, 0])) return; this.refresh(); }
+    const base = this.members().map((m) => structuredClone(this.at(m)!)), at = middle(base); this.gizmo?.detach(); const nodes = this.nodes(); this.setOutline(...nodes); this.world.map.held = new Set(nodes);
+    let from: V3 | null = null; if (!fresh) { const h = this.hit(a.x, a.y)[0]; from = h ? [h.point.x, h.point.z, h.point.y] : at; }
+    if (fresh) nodes.forEach((n) => { n.visible = false; });
+    this.groupDrag = { base, at, d: [0, 0, 0], turn: 0, from, before, prev, fresh, x: a.x, y: a.y, over: !fresh, free: false }; document.body.classList.add('dragging');
+    this.hint.innerHTML = '<span><kbd>Wheel</kbd> turn</span><span><kbd>Ctrl</kbd> no snapping</span><span><kbd>Esc</kbd> cancel</span>'; this.hint.hidden = false;
+  }
+  private groupFrame() {
+    const g = this.groupDrag!, nodes = this.nodes(); nodes.forEach((n) => { n.visible = g.over; }); if (!g.over) return;
+    const q = (v: number) => (this.snap && !g.free ? Math.round(v / 50) * 50 : Math.round(v)); let to: V3 | null = null;
+    if (g.fresh) { const s = this.surfaceAt(g.x, g.y, new Set(nodes)); if (s) { to = s.point; if (s.normal[2] > 0.5) this.level = s.point[2]; } } else this.surfaceAt(g.x, g.y, null); // aims the ray either way
+    if (!to) { const h = g.from ? g.from[2] : this.level, o = this.cam.position, r = this.ray.ray.direction, t = (h - o.y) / r.y; if (t > 0 && t < 20000) to = [o.x + r.x * t, o.z + r.z * t, h]; }
+    if (to) { const f = g.from ?? g.at; g.d = [q(to[0] - f[0]), q(to[1] - f[1]), g.fresh ? Math.round(to[2] - f[2]) : 0]; }
+    this.poseGroup(g.base, g.at, g.d, g.turn);
+  }
+  private endGroup(keep: boolean) {
+    const g = this.groupDrag; if (!g) return; if (keep) this.groupFrame(); this.groupDrag = null; this.hint.hidden = true; document.body.classList.remove('dragging');
+    const m = this.members(); if (keep) { this.put(m, g.at, g.d, g.turn, g.base); this.record(g.before); } else Object.assign(this.c, JSON.parse(g.before));
+    this.refresh(); this.select(keep ? m : g.prev);
+  }
+  /** Add a part's objects to the map (without saving) and select them. */
+  private lay(p: Part, at: V3): boolean {
+    const c = this.c, l = layPart(p, at, c.zones, (k) => zoneStyle(k).name); if (ballSlots([...c.zones, ...l.zones]).length > MAX_BALLS) { this.host.toast(`${MAX_BALLS} balls at most, counting each spawner's limit`); return false; }
+    const need = p.assets.filter((a) => !c.assets.some((q) => q.id === a.id)); c.assets.push(...need);
+    const s: Sel[] = [...l.pieces.map((_, i) => ({ type: 'piece' as const, index: c.pieces.length + i })), ...l.zones.map((_, i) => ({ type: 'zone' as const, index: c.zones.length + i }))];
+    c.pieces.push(...l.pieces); c.zones.push(...l.zones); this.sel = s[s.length - 1] ?? null; if (s.length > 1) this.group = s;
+    if (need.length) hydrate(need).then((gone) => { if (gone.length) this.host.toast(`Missing 3D file: ${gone.join(', ')}`); else if (this.active && !this.midAction) { this.refresh(); this.attach(); } });
+    return true;
+  }
+  private addPart(p: Part, at: V3) { let g: Sel[] = []; this.edit(() => { this.lay(p, at); g = this.group; }); this.group = g; }
+  private savePart() {
+    const m = this.members(); if (!m.length) return; const get = (t: Sel['type']) => m.filter((q) => q.type === t).map((q) => this.at(q)!);
+    const p = makePart(this.partName || `Part ${this.parts.length + 1}`, { pieces: get('piece') as Piece[], zones: get('zone') as Zone[] }, this.c.assets); this.partName = '';
+    if (this.parts.length >= 60) { this.host.toast('60 parts at most. Remove one first.'); return; }
+    this.parts.push(p); this.cat = 'mine'; this.host.toast(saveParts(this.parts) ? `${p.name} is in My parts, ready for any map` : `${p.name} is in My parts until you close the page`, 3500); this.panel();
+  }
+
+  // ---------------- paint, erase, mirror ----------------
+  private setTool(t: Tool) { this.tool = t; if (t) this.sel = null; this.applyMode(); this.panel(); this.attach(); }
+  private paint(n: THREE.Object3D | null) {
+    if (!n || n === this.stroke) return; this.stroke = n; const s = n.userData.node as Sel, p = this.at(s) as Piece; if (!p || s.type !== 'piece') return;
+    if (p.kind === 'mesh' && this.brush !== 'lava') { this.host.toast('Imported models keep the colours they came with'); return; }
+    if (this.brush === 'lava' ? p.lava : p.color === this.brush && !p.lava) return;
+    this.edit(() => { if (this.brush === 'lava') p.lava = true; else { p.color = this.brush; delete p.lava; } }); this.stroke = this.nodeOf(s);
+  }
+  private erase(x: number, y: number) { const n = this.nodeAt(x, y); if (!n) return; this.sel = n.userData.node as Sel; this.remove(); }
+  /** Paint and erase show what a click would hit. */
+  private hover() {
+    if (!this.tool || this.look || this.pan) return; const n = this.mouse ? this.nodeAt(this.mouse.x, this.mouse.y) : null, hit = this.tool === 'paint' && n?.userData.node.type === 'zone' ? null : n;
+    if (hit !== this.hovered) { this.hovered = hit; this.setOutline(...(hit ? [hit] : [])); }
+  }
+  /** On and off. The first time, across the middle of what you're looking at: left and right of the view match. */
+  private flipMirror() { this.setMirror(this.mirror ? null : this.lastMirror ?? (Math.abs(Math.sin(this.yaw)) > Math.abs(Math.cos(this.yaw)) ? 'x' : 'y')); }
+  private setMirror(m: MirrorMode | null) {
+    this.mirror = m; if (m) this.lastMirror = m; const g = this.planes; g.children.slice().forEach((o) => { g.remove(o); (o as THREE.Mesh).geometry.dispose(); ((o as THREE.Mesh).material as THREE.Material).dispose(); }); g.visible = !!m && this.active; if (!m) { this.clearTwins(); return; }
+    const mat = () => new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.13, side: THREE.DoubleSide, depthWrite: false }), edge = (o: THREE.BufferGeometry, p: THREE.Object3D) => { const l = new THREE.LineSegments(new THREE.EdgesGeometry(o), new THREE.LineBasicMaterial({ color: 0x7dd3fc })); l.position.copy(p.position); l.rotation.copy(p.rotation); g.add(l); };
+    const add = (geo: THREE.BufferGeometry, turn: number, y: number) => { const o = new THREE.Mesh(geo, mat()); o.rotation.y = turn; o.position.y = y; g.add(o); edge(geo, o); };
+    if (m === 'x' || m === 'both') add(new THREE.PlaneGeometry(12000, 2000), Math.PI / 2, 1000);
+    if (m === 'y' || m === 'both') add(new THREE.PlaneGeometry(12000, 2000), 0, 1000);
+    if (m === 'turn') add(new THREE.CylinderGeometry(60, 60, 3000, 16, 1), 0, 1500);
+  }
+  private clearTwins() { this.twins.forEach((t) => this.world.scene.remove(t)); this.twins = []; }
+  /** While something is being moved, show its reflection moving along. */
+  private showTwins() {
+    this.clearTwins(); const m = this.mirror; if (!m || !(this.drag?.over || this.groupDrag?.over || this.gizmo?.dragging)) return;
+    for (const s of this.members().slice(0, 24)) {
+      const n = this.nodeOf(s), it = this.at(s); if (!n || !it) continue; const now = { ...it, x: n.position.x, y: n.position.z, z: n.position.y };
+      if (s.type === 'piece') Object.assign(now, anglesFromQuat(n.quaternion)); else now.rot = (-2 * Math.atan2(n.quaternion.y, n.quaternion.w) * 180) / Math.PI;
+      for (const w of m === 'both' ? (['x', 'y', 'turn'] as const) : [m]) { const t = n.clone(); this.pose(t, s.type === 'piece' ? mirrorPiece(now as Piece, w) : mirrorZone(now as Zone, w)); t.visible = true; this.world.scene.add(t); this.twins.push(t); }
+    }
   }
   /** Where a new object goes: the surface in the middle of the view, else just ahead. */
   private dropPoint(): [number, number, number] {
     const r = this.canvas.getBoundingClientRect(), h = this.hit(r.left + r.width / 2, r.top + r.height / 2)[0];
     let p = h && h.distance < 6000 ? h.point : null; const d = this.dir();
     if (!p && this.c.map.base === 'arena' && d.y < -0.05) { const t = -this.cam.position.y / d.y; if (t > 0 && t < 9000) p = this.cam.position.clone().addScaledVector(d, t); }
+    if (!p && this.c.pieces.length && d.y < -0.05) { const t = (this.level - this.cam.position.y) / d.y; if (t > 0 && t < 12000) p = this.cam.position.clone().addScaledVector(d, t); } // level with the last surface used, not in mid-air
     p ??= this.cam.position.clone().addScaledVector(d, 1800);
     const q = (v: number) => (this.snap ? Math.round(v / 50) * 50 : Math.round(v)); return [q(p.x), q(p.z), q(p.y)];
   }
@@ -386,11 +526,11 @@ export class Editor {
   private add(piece?: PieceKind, zone?: ZoneKind) { const p = this.dropPoint(); this.edit(() => { this.create(piece, zone, ...p); }); }
 
   // ---------------- drag to place ----------------
-  private dragKeys(e: KeyboardEvent) { if (this.drag) { this.drag.free = e.ctrlKey || e.metaKey; this.drag.lean = e.shiftKey; } }
+  private dragKeys(e: KeyboardEvent) { if (this.groupDrag) this.groupDrag.free = e.ctrlKey || e.metaKey; if (this.drag) { this.drag.free = e.ctrlKey || e.metaKey; this.drag.lean = e.shiftKey; } }
   private nodeAt(x: number, y: number) { let o: THREE.Object3D | null = this.hit(x, y)[0]?.object ?? null; while (o && !o.userData.node) o = o.parent; return o; }
 
   /** The solid surface under a screen point, ignoring the dragged object. */
-  private surfaceAt(x: number, y: number, skip: THREE.Object3D | null): { point: V3; normal: V3; piece: Piece | null; dist: number } | null {
+  private surfaceAt(x: number, y: number, skip: THREE.Object3D | Set<THREE.Object3D> | null): { point: V3; normal: V3; piece: Piece | null; dist: number } | null {
     const r = this.canvas.getBoundingClientRect(); this.cam.updateMatrixWorld(true);
     this.ray.setFromCamera(new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1), this.cam);
     for (const h of this.ray.intersectObjects(this.world.surfaces(skip), true)) {
@@ -413,7 +553,7 @@ export class Editor {
     const node = this.node(), item = this.item(); if (!node || !item) return;
     const p = item as Piece, s = fresh ? null : this.surfaceAt(a.x, a.y, node), lim = Math.max(item.w, item.l) / 2;
     const off = (v: number) => Math.max(-lim, Math.min(lim, v));
-    this.gizmo?.detach(); this.setOutline(node); this.world.map.held = node;
+    this.gizmo?.detach(); this.setOutline(node); this.world.map.held = new Set([node]);
     if (s && s.normal[2] > 0.5) this.level = s.point[2]; else if (fresh && this.c.map.base === 'arena') this.level = 0;
     this.drag = { kind: fresh ? a.piece ?? a.zone! : null, node, item, before, prevSel, rot: item.rot, turn: 0, tilt: { pitch: p.pitch ?? 0, roll: p.roll ?? 0 },
       offset: s && s.normal[2] > 0.5 ? [off(item.x - s.point[0]), off(item.y - s.point[1])] : [0, 0], x: a.x, y: a.y, over: !fresh, free: false, lean: false };
@@ -421,6 +561,16 @@ export class Editor {
     this.hint.innerHTML = '<span><kbd>Wheel</kbd> turn</span><span><kbd>Shift</kbd> tilt to surface</span><span><kbd>Ctrl</kbd> no snapping</span><span><kbd>Esc</kbd> cancel</span>'; this.hint.hidden = false;
   }
 
+  /** The top of the flat piece the cursor is just beside, so it can be carried on without crossing it first. */
+  private levelNear(reach: number, skip: Piece): number | null {
+    const o = this.cam.position, r = this.ray.ray.direction; let best = reach, level: number | null = null;
+    for (const p of this.c.pieces) {
+      if (p === skip || p.kind !== 'block' || p.pitch || p.roll) continue; const top = p.z + p.h, t = (top - o.y) / r.y; if (!(t > 0 && t < 12000)) continue;
+      const a = (-p.rot * Math.PI) / 180, x = o.x + r.x * t - p.x, y = o.z + r.z * t - p.y, dx = Math.abs(x * Math.cos(a) - y * Math.sin(a)) - p.w / 2, dy = Math.abs(x * Math.sin(a) + y * Math.cos(a)) - p.l / 2;
+      const d = Math.hypot(Math.max(0, dx), Math.max(0, dy)); if (d < best) { best = d; level = top; }
+    }
+    return level;
+  }
   /** Once per frame while dragging, so flying around at the same time works too. */
   private dragFrame() {
     const d = this.drag!, it = d.item, p = it as Piece, isPiece = this.sel!.type === 'piece';
@@ -441,7 +591,7 @@ export class Editor {
       if (normal[2] < 0.5 && !d.lean) pos[2] = Math.max(pos[2], s.piece && !d.free ? s.piece.z : this.c.map.base === 'arena' ? 0 : -Infinity);
     } else {
       // Nothing there: carry on level with the last surface, so a road can be extended past its edge
-      const o = this.cam.position, r = this.ray.ray.direction, t = (this.level - o.y) / r.y;
+      const o = this.cam.position, r = this.ray.ray.direction; this.level = this.levelNear(Math.max(it.w, it.l), p) ?? this.level; const t = (this.level - o.y) / r.y;
       if (t > 0 && t < 12000) { dist = t; const flush = isPiece && p.kind === 'block'; pos = [o.x + r.x * t + d.offset[0], o.z + r.z * t + d.offset[1], this.level - (flush ? p.h : 0)]; normal = [0, 0, 1]; }
       else pos = [o.x + r.x * 2500, o.z + r.z * 2500, o.y + r.y * 2500 - it.h / 2];
     }
@@ -462,6 +612,7 @@ export class Editor {
     this.guides = list.map((p) => { const n = this.world.map.nodes.find((q) => q.type === 'piece' && this.c.pieces[q.index] === p)!; const g = new THREE.BoxHelper(n.obj, 0x38bdf8); this.world.scene.add(g); return g; });
   }
   private endDrag(keep: boolean) {
+    if (this.groupDrag) { this.endGroup(keep); return; }
     const d = this.drag; if (!d) return;
     if (keep) this.dragFrame(); // the pointer may have moved since the last frame
     this.drag = null; this.showGuides([]); this.hint.hidden = true; document.body.classList.remove('dragging');
@@ -471,9 +622,13 @@ export class Editor {
     } else { Object.assign(this.c, JSON.parse(d.before)); this.sel = d.prevSel; }
     this.refresh(); this.panel(); this.attach();
   }
-  private remove() { if (!this.sel) return; const s = this.sel; this.edit(() => { (s.type === 'piece' ? this.c.pieces : this.c.zones).splice(s.index, 1); this.sel = null; }); }
+  private remove() {
+    const m = this.members(); if (!m.length) return; const gone = (t: Sel['type']) => new Set(m.filter((s) => s.type === t).map((s) => s.index)), p = gone('piece'), z = gone('zone');
+    this.edit(() => { this.c.pieces = this.c.pieces.filter((_, i) => !p.has(i)); this.c.zones = this.c.zones.filter((_, i) => !z.has(i)); this.sel = null; });
+  }
   private duplicate() {
     const it = this.item(); if (!it || !this.sel) return;
+    if (this.group.length) { const g = this.group, get = (t: Sel['type']) => g.filter((q) => q.type === t).map((q) => this.at(q)!), at = middle(g.map((q) => this.at(q)!)); this.addPart(makePart('copy', { pieces: get('piece') as Piece[], zones: get('zone') as Zone[] }, this.c.assets), [at[0] + 200, at[1] + 200, at[2]]); return; }
     this.edit(() => {
       const copy = structuredClone(it); copy.x += 200; copy.y += 200;
       if (this.sel!.type === 'piece') { this.c.pieces.push(copy as Piece); this.sel = { type: 'piece', index: this.c.pieces.length - 1 }; }
@@ -499,14 +654,14 @@ export class Editor {
 
   /** Clear out the map. Every one of these can be undone. */
   private wipe(what: 'balls' | 'objects' | 'all') {
-    const c = this.c, n = { p: c.pieces.length, z: c.zones.length }, had = c.map.ball;
+    const c = this.c, n = { p: c.pieces.length, z: c.zones.length }, had = c.map.ball; this.quiet = true;
     this.edit(() => {
       if (what === 'balls') { c.zones = c.zones.filter((z) => !isBall(z)); c.map.ball = false; }
       if (what === 'objects') { c.pieces = []; c.zones = c.zones.filter(isBall); }
       if (what === 'all') { c.pieces = []; c.zones = []; c.assets = []; c.map.ball = false; delete c.map.ballAsset; }
       this.sel = null;
     });
-    const gone = n.p - c.pieces.length + n.z - c.zones.length + (had && !c.map.ball ? 1 : 0);
+    this.quiet = false; const gone = n.p - c.pieces.length + n.z - c.zones.length + (had && !c.map.ball ? 1 : 0);
     this.host.toast(gone ? `Removed ${gone} thing${gone === 1 ? '' : 's'}. Ctrl+Z brings ${gone === 1 ? 'it' : 'them'} back.` : 'Nothing to remove', 3500);
   }
 
@@ -535,6 +690,11 @@ export class Editor {
     } catch (e) { this.busy = ''; this.panel(); this.host.toast(`Import failed: ${(e as Error).message}`, 6000); }
   }
 
+  /** Another copy of a 3D file that's already in the map. */
+  private addAssetPiece(id: string) {
+    const c = this.c, used = c.pieces.find((p) => p.asset === id), s = assetTriangles(id)?.size, p = this.dropPoint(); if (!used && !s) { this.host.toast('That file is still loading'); return; }
+    this.edit(() => { c.pieces.push(clampPiece({ kind: 'mesh', asset: id, x: p[0], y: p[1], z: p[2], w: used?.w ?? s![0], l: used?.l ?? s![1], h: used?.h ?? s![2] })); this.sel = { type: 'piece', index: c.pieces.length - 1 }; });
+  }
   playHere() {
     const [x, y, z] = this.dropPoint();
     this.host.play({ pos: [x, y, z + 30], yaw: (this.yaw * 180) / Math.PI });
@@ -545,8 +705,8 @@ export class Editor {
     if (!this.active || this.host.menuOpen()) return;
     if ((e.target as HTMLElement).matches?.('input,select,textarea')) { if (e.code === 'Escape' || e.code === 'Enter') (e.target as HTMLElement).blur(); return; }
     const ctrl = e.ctrlKey || e.metaKey, stop = () => { e.preventDefault(); e.stopImmediatePropagation(); };
-    if (this.drag) { // only cancelling and flying while something is on the cursor
-      stop(); this.dragKeys(e); if (e.code === 'Escape') { this.noClickUntil = performance.now() + 5000; this.endDrag(false); } else if (/^Key[WASDQE]$/.test(e.code)) this.keys.add(e.code);
+    if (this.drag || this.groupDrag) { // only cancelling and flying while something is on the cursor
+      stop(); this.dragKeys(e); if (e.code === 'Escape') { this.box = null; this.noClickUntil = performance.now() + 5000; this.endDrag(false); } else if (/^Key[WASDQE]$/.test(e.code)) this.keys.add(e.code);
       return;
     }
     if (this.road) {
@@ -556,16 +716,26 @@ export class Editor {
       if (e.code === 'Tab') { stop(); this.endRoad(true); this.host.play(); return; }
     } else if (e.code === 'KeyP' && !ctrl && this.build === 'rings') { stop(); this.command(COMMANDS.find((q) => q.id === 'ring')!); return; }
     if (e.code === 'Tab') { stop(); this.host.play(); return; }
-    if (e.code === 'Escape') { stop(); if (this.sel) { this.sel = null; this.panel(); this.attach(); } else this.host.menu(); return; }
+    if (e.code === 'Escape') { stop(); if (this.tool) this.setTool(null); else if (this.sel) { this.sel = null; this.panel(); this.attach(); } else if (this.build !== 'free' || this.mapOpen) { this.build = 'free'; this.mapOpen = false; this.panel(); } else this.host.menu(); return; }
     if (ctrl && e.code === 'KeyZ') { stop(); if (e.shiftKey) this.step(this.redoStack, this.undoStack); else this.step(this.undoStack, this.redoStack); return; }
     if (ctrl && e.code === 'KeyY') { stop(); this.step(this.redoStack, this.undoStack); return; }
     if (e.shiftKey && e.code === 'KeyD' && !this.look && this.sel) { stop(); this.duplicate(); return; }
     if (e.code === 'KeyX' || e.code === 'Delete' || e.code === 'Backspace') { stop(); this.remove(); return; }
     if (e.code === 'KeyT') { stop(); this.playHere(); return; }
     if (e.code === 'KeyF') { stop(); this.focusSel(); return; }
+    if (!ctrl && e.code === 'KeyM') { stop(); this.flipMirror(); this.panel(); return; }
+    if (!ctrl && e.code === 'KeyN') { stop(); this.snap = !this.snap; this.applyMode(); this.panel(); return; }
+    if (!ctrl && e.code === 'KeyH') { stop(); if (this.root.classList.toggle('bare')) this.host.toast('Tools hidden. H brings them back.', 2500); return; }
+    if (!ctrl && e.code === 'End') { stop(); this.ground(); return; }
+    if (!ctrl && /^Digit[1-5]$/.test(e.code)) { stop(); const k = Number(e.code[5]); if (k < 4) { this.tool = null; this.mode = (['translate', 'rotate', 'scale'] as const)[k - 1]; this.setTool(null); } else this.setTool(k === 4 ? 'paint' : 'erase'); return; }
+    if (this.sel && /^(Arrow|Bracket)/.test(e.code)) {
+      stop(); const by = this.snap && !e.altKey ? 50 : 5, a = Math.round(this.yaw / (Math.PI / 2)) * (Math.PI / 2), f = [Math.round(Math.cos(a)), Math.round(Math.sin(a))]; // the way the camera looks, squared up
+      const go: Record<string, [V3, number]> = { ArrowUp: e.shiftKey ? [[0, 0, by], 0] : [[f[0] * by, f[1] * by, 0], 0], ArrowDown: e.shiftKey ? [[0, 0, -by], 0] : [[-f[0] * by, -f[1] * by, 0], 0], ArrowRight: [[-f[1] * by, f[0] * by, 0], 0], ArrowLeft: [[f[1] * by, -f[0] * by, 0], 0], BracketLeft: [[0, 0, 0], this.snap ? -15 : -1], BracketRight: [[0, 0, 0], this.snap ? 15 : 1] };
+      if (go[e.code]) this.nudge(...go[e.code]); return;
+    }
     // S scales a selected object, as in Blender; while looking around (right mouse) it flies backwards
     const modes: Record<string, typeof this.mode> = { KeyG: 'translate', KeyR: 'rotate', ...(this.look || !this.sel ? {} : { KeyS: 'scale' }) };
-    if (!ctrl && modes[e.code]) { stop(); this.mode = modes[e.code]; this.applyMode(); this.panel(); return; }
+    if (!ctrl && modes[e.code]) { stop(); this.mode = modes[e.code]; this.setTool(null); return; }
     this.keys.add(e.code); if (!ctrl) stop();
   }
   private click(e: Event) {
@@ -574,6 +744,10 @@ export class Editor {
     const d = t.dataset; t.blur();
     if (d.act === 'tutorial') this.host.tutorial();
     else if (d.build) { if (this.road) this.endRoad(true); this.build = d.build as typeof this.build; this.panel(); this.root.querySelector('.ed-add')?.scrollTo(0, 0); }
+    else if (d.cat) { this.cat = d.cat; this.panel(); }
+    else if (d.act === 'mirror') { this.flipMirror(); this.panel(); }
+    else if (d.mirror) { this.setMirror(d.mirror as MirrorMode); this.panel(); }
+    else if (d.act === 'map') { if (this.sel) { this.sel = null; this.mapOpen = true; this.attach(); } else this.mapOpen = !this.mapOpen; this.panel(); }
     else if (d.run) this.command(COMMANDS.find((q) => q.id === d.run)!);
     else if (d.act === 'road-start') this.startRoad();
     else if (d.act === 'road-end') this.endRoad(true);
@@ -583,7 +757,16 @@ export class Editor {
     else if (d.act === 'check') { this.report = problems(this.c as unknown as Draft, { assets: assetTriangles }); this.panel(); }
     else if (this.road && !['play', 'here', 'menu'].includes(d.act ?? '')) this.host.toast('Finish or cancel the road first');
     else if (d.add || d.zone) this.add(d.add as PieceKind, d.zone as ZoneKind);
-    else if (d.mode) { this.mode = d.mode as typeof this.mode; this.applyMode(); this.panel(); }
+    else if (d.mode) { this.mode = d.mode as typeof this.mode; this.setTool(null); }
+    else if (d.tool) this.setTool(this.tool === d.tool ? null : (d.tool as Tool));
+    else if (d.paint) { this.brush = d.paint; this.panel(); }
+    else if (d.part) this.addPart(this.parts[Number(d.part)], this.dropPoint());
+    else if (d.unpart) { const [p] = this.parts.splice(Number(d.unpart), 1); saveParts(this.parts); this.host.toast(`${p.name} removed from My parts. Maps that use it keep it.`, 3000); this.panel(); }
+    else if (d.asset) this.addAssetPiece(d.asset);
+    else if (d.act === 'draw') { this.build = 'rings'; this.openTools.add('road'); this.startRoad(); }
+    else if (d.act === 'ground') this.ground();
+    else if (d.act === 'save-part') this.savePart();
+    else if (d.turn) this.nudge([0, 0, 0], Number(d.turn));
     else if (d.act === 'play') this.host.play();
     else if (d.act === 'here') this.playHere();
     else if (d.act === 'menu') this.host.menu();
@@ -597,11 +780,14 @@ export class Editor {
   }
   private changed(e: Event) {
     const t = e.target as HTMLInputElement, d = t.dataset;
+    if (d.paintpick) { this.brush = t.value; this.panel(); return; }
+    if (d.partname) { this.partName = t.value; return; }
+    if (d.g) { const g = this.group; this.edit(() => { for (const m of g) if (m.type === 'piece') { const p = this.at(m) as Piece; if (d.g === 'color') { if (p.kind !== 'mesh') p.color = t.value; } else if (t.checked) p.lava = true; else delete p.lava; } }); this.group = g; return; }
     if (t.type === 'file') { const f = t.files?.[0]; if (f) { if (d.ballmodel) this.importBall(f, d.ballmodel === 'main'); else this.importModel(f); } t.value = ''; return; }
     if (d.cmd) { const v = (this.vals[d.cmd] ??= {}); v[d.arg!] = t.type === 'checkbox' ? t.checked : t.type === 'number' ? Number(t.value) : t.value; if (d.cmd === 'road' && this.road) this.drawRoad(); return; }
     if (d.twist || d.twistval) { const id = (d.twist ?? d.twistval)!, q = COMMANDS.find((k) => k.id === `twist_${id}`)!, v = this.root.querySelector(`[data-twistval="${id}"]`) as HTMLInputElement | null, on = this.root.querySelector(`[data-twist="${id}"]`) as HTMLInputElement; this.args(q).value = Number(v?.value ?? 1); if (d.twistval && !on.checked) return; this.edit(() => { run(this.c as unknown as Draft, q.id, { on: on.checked, value: Number(v?.value ?? 1) }); }); return; }
     if (d.rule) { this.edit(() => { const m = this.c.map as unknown as { rules: Record<string, unknown> }; m.rules[d.rule!] = t.type === 'number' ? Number(t.value) : t.value; this.c.map.rules = clampMap(this.c.map).rules; }); return; }
-    if ('template' in d) { const m = BUILT_IN_MAPS[Number(t.value)]; if (t.value && m) { this.edit(() => { const k = structuredClone(m); Object.assign(this.c, { map: k.map, pieces: k.pieces, zones: k.zones, name: k.name }); this.report = null; this.c.scriptOn = false; this.sel = null; }); this.overview(); this.host.toast(`${m.name} loaded. Ctrl+Z brings your map back.`, 3500); } return; }
+    if ('template' in d) { const m = BUILT_IN_MAPS[Number(t.value)]; if (t.value && m) { this.quiet = true; this.edit(() => { const k = structuredClone(m); Object.assign(this.c, { map: k.map, pieces: k.pieces, zones: k.zones, name: k.name }); this.report = null; this.c.scriptOn = false; this.sel = null; }); this.quiet = false; this.overview(); this.host.toast(`${m.name} loaded. Ctrl+Z brings your map back.`, 3500); } return; }
     if (d.map) { this.edit(() => { const m = this.c.map as unknown as Record<string, unknown>; m[d.map!] = t.type === 'checkbox' ? t.checked : t.type === 'number' ? Number(t.value) : t.value; }); return; }
     if (!d.f || !this.sel) return;
     this.edit(() => {
@@ -646,8 +832,12 @@ export class Editor {
         <button data-wipe="balls" data-tip="Removes placed balls and spawners, and turns the main ball off.">All balls</button>
         <button data-wipe="objects" data-tip="Removes every shape, imported model and gameplay zone. Balls stay.">All objects</button>
         <button data-wipe="all" class="danger" data-tip="Removes objects, balls and imported files. World and sky stay as they are.">Everything</button></div>
-      <p>Drag shapes from the left onto the map: they snap to what's under the cursor. Click something to edit it, then drag it to slide it along surfaces. Drag with the middle mouse button to move around the map, hold the right button to look, W A S D to fly, Q E down and up, Shift faster.</p>`;
-    if (it && this.sel?.type === 'piece') {
+`;
+    if (this.group.length) {
+      const ps = this.group.filter((m) => m.type === 'piece').map((m) => this.at(m) as Piece);
+      ins = `<h3>${this.group.length} things selected</h3><p>Move, turn, copy or paint them as one. Shift+click adds or drops one.</p><div class="chips"><button data-turn="-90">Turn left</button><button data-turn="90">Turn right</button></div>
+        ${ps.length ? `<div class="grid2"><label><span>Colour all</span><input type="color" data-g="color" value="${ps.find((p) => p.color)?.color ?? '#d9dfe8'}"></label><label class="tick"><input type="checkbox" data-g="lava"${ps.every((p) => p.lava) ? ' checked' : ''}><span>Lava</span></label></div>` : ''}`;
+    } else if (it && this.sel?.type === 'piece') {
       const p = it as Piece, m = p.move, name = p.kind === 'mesh' ? c.assets.find((a) => a.id === p.asset)?.name ?? '3D model' : PIECE_KINDS.find((k) => k.kind === p.kind)!.name;
       ins = `<h3>${esc(name)}</h3><div class="grid3">${n('x', 'X', p.x, 50)}${n('y', 'Y', p.y, 50)}${n('z', 'Height', p.z, 50)}${n('rot', 'Turn°', p.rot, 5)}${n('pitch', 'Pitch°', p.pitch, 5)}${n('roll', 'Roll°', p.roll, 5)}${n('w', 'Width', p.w, 50)}${n('l', 'Length', p.l, 50)}${n('h', 'Tall', p.h, 50)}</div>
         <div class="grid2">${p.kind !== 'mesh' ? `<label><span>Colour</span><input type="color" data-f="color" value="${p.color ?? '#d9dfe8'}"></label>` : ''}<label class="tick"><input type="checkbox" data-f="ghost"${p.ghost ? ' checked' : ''}><span>No collision</span></label><label class="tick"><input type="checkbox" data-f="lava"${p.lava ? ' checked' : ''}><span>Lava</span></label>${p.kind === 'road' ? `<label class="tick"><input type="checkbox" data-f="rails"${p.rails ? ' checked' : ''}><span>Side rails</span></label><label class="tick"><input type="checkbox" data-f="closed"${p.closed ? ' checked' : ''}><span>Loop</span></label>${n('bank', 'Lean°', p.bank ?? 20, 5)}` : ''}</div>${p.lava ? '<p>Touching lava sends you back, or knocks you out in Sumo and Survive.</p>' : ''}
@@ -668,20 +858,40 @@ export class Editor {
           <label><span>Colour</span><input type="color" data-f="ball.color" value="${b.color ?? '#ffffff'}"></label>${z.kind === 'ball' ? `<label class="tick"><input type="checkbox" data-f="hover"${z.hover ? ' checked' : ''}><span>Hang until hit</span></label>` : ''}<label><span>Seeker</span><select data-f="ball.seeker"><option value="">No</option><option value="goal"${b.seeker === true ? ' selected' : ''}>Seeks goals</option><option value="player"${b.seeker === 'player' ? ' selected' : ''}>Seeks players</option></select></label></div>
           ${this.ballModel('sel', b.asset)}` : ''}`;
     }
-    const bm = BUILD_MODES.find((q) => q.id === this.build), sideTop = this.root.querySelector('.ed-add')?.scrollTop ?? 0, insTop = this.root.querySelector('.ed-ins')?.scrollTop ?? 0;
-    const chips = (balls: boolean) => ZONE_KINDS.filter((k) => !bm || bm.zones.includes(k.kind)).filter((k) => isBall({ kind: k.kind } as Zone) === balls).map((k) => `<button data-zone="${k.kind}" data-tip="zone:${k.kind}" aria-description="${esc(k.help)}"><b style="background:${k.color}"></b>${k.name}</button>`).join('');
+    if (it) ins += `<div class="chips acts"><button data-act="dup">Copy <kbd>Shift D</kbd></button><button data-act="ground" data-tip="Lowers or lifts it onto whatever is below.">On the ground <kbd>End</kbd></button><button data-act="del">Delete <kbd>X</kbd></button></div>
+      <details class="keep"><summary>Save as a part</summary><p>Keeps a copy in My parts, for this and every other map.</p><div class="row"><input data-partname="1" maxlength="30" placeholder="Part ${this.parts.length + 1}" value="${esc(this.partName)}" aria-label="Name of the part"><button data-act="save-part">Save</button></div></details>`;
+    const bm = BUILD_MODES.find((q) => q.id === this.build), $ = (q: string) => this.root.querySelector(q) as HTMLElement, sideTop = $('.ed-add').scrollTop, insTop = $('.ed-ins').scrollTop, saving = ($('.keep') as HTMLDetailsElement | null)?.open;
+    // Toolbars are only redrawn when they change, so hovering and scrolling aren't disturbed
+    const set = (q: string, h: string) => { if (this.html.get(q) === h) return; this.html.set(q, h); const el = $(q), row = el.querySelector('.tiles:not([hidden])'), x = row?.scrollLeft ?? 0, id = (row as HTMLElement | null)?.dataset.group; el.innerHTML = h; el.hidden = !h; const r2 = el.querySelector('.tiles:not([hidden])') as HTMLElement | null; if (r2 && r2.dataset.group === id) r2.scrollLeft = x; };
     this.tip.hidden = true;
-    this.root.innerHTML = `<div class="ed-bar" role="toolbar" aria-label="Editor tools">
-        <button data-act="play" class="go">Play <kbd>Tab</kbd></button><button data-act="here">Drive from here <kbd>T</kbd></button><i></i>
-        <button data-mode="translate"${on(this.mode === 'translate')}>Move <kbd>G</kbd></button><button data-mode="rotate"${on(this.mode === 'rotate')}>Rotate <kbd>R</kbd></button><button data-mode="scale"${on(this.mode === 'scale')}>Scale <kbd>S</kbd></button><button data-act="snap"${on(this.snap)} aria-pressed="${this.snap}">Snap</button><i></i>
-        <button data-act="undo"${this.undoStack.length ? '' : ' disabled'}>Undo</button><button data-act="redo"${this.redoStack.length ? '' : ' disabled'}>Redo</button><button data-act="tutorial">Tutorial</button><button data-act="menu">Menu</button></div>
-      <div class="ed-side ed-add"><h3>Build mode</h3><div class="ed-modes"><button data-build="free"${on(this.build === 'free')} style="--m:#e2e8f0">Free build</button>${BUILD_MODES.map((q) => `<button data-build="${q.id}"${on(this.build === q.id)} style="--m:${q.color}">${q.name}</button>`).join('')}</div>${bm ? this.tools(bm.id) : ''}
-        ${bm?.id === 'twists' ? '' : `<h3>Import a 3D file</h3><label class="filebtn">Choose or drop a file<input type="file" accept="${ACCEPT}"></label><p>${this.busy ? esc(this.busy) : '.glb .fbx .obj .stl, straight from Blender. Collision is automatic.'}</p>
-        <h3>Shapes</h3><p>Drag onto the map, or click to add in the middle.</p><div class="chips">${PIECE_KINDS.filter((k) => !bm || bm.shapes.includes(k.kind)).map((k) => `<button data-add="${k.kind}" data-tip="piece:${k.kind}" aria-description="${esc(k.help)}">${k.name}</button>`).join('')}</div>
-        ${chips(true) ? `<h3>Balls</h3><div class="chips">${chips(true)}</div>` : ''}
-        <h3>Gameplay</h3><div class="chips">${chips(false)}</div>`}</div>
-      <div class="ed-side ed-ins">${ins}${it ? '<div class="chips"><button data-act="dup">Duplicate <kbd>Shift D</kbd></button><button data-act="del">Delete <kbd>X</kbd></button></div>' : ''}</div>`;
-    this.root.querySelector('.ed-add')!.scrollTop = sideTop; this.root.querySelector('.ed-ins')!.scrollTop = insTop;
+    set('.ed-bar', `<button data-act="play" class="go">Play <kbd>Tab</kbd></button><button data-act="here" data-tip="Drops the car where you are looking.">Drive from here <kbd>T</kbd></button><i></i>
+      <button data-act="undo"${this.undoStack.length ? '' : ' disabled'} data-tip="Ctrl+Z">Undo</button><button data-act="redo"${this.redoStack.length ? '' : ' disabled'} data-tip="Ctrl+Y">Redo</button><i></i>
+      <button data-act="map"${on(this.mapOpen && !it)} aria-expanded="${this.mapOpen && !it}" data-tip="${esc(missing ?? 'Game mode, world, sky, rules, map check and clearing.')}">Map${missing ? '<b class="dot" aria-label="needs something"></b>' : ''}</button><button data-act="tutorial">Tutorial</button><button data-act="menu">Menu</button>`);
+    const tl = (attr: string, icon: string, name: string, key: string, is: boolean, tip: string) => `<button ${attr}${on(is)} aria-pressed="${is}" aria-label="${name}" data-tip="${tip}">${icon}<span>${name}</span><kbd>${key}</kbd></button>`, md = (m: string) => !this.tool && this.mode === m;
+    set('.ed-rail', tl('data-mode="translate"', TOOL_ICONS.move, 'Move', '1', md('translate'), 'Move things. Click one to select it, drag a box around several. Also G. Arrow keys move by exact steps.')
+      + tl('data-mode="rotate"', TOOL_ICONS.rotate, 'Turn', '2', md('rotate'), 'Turn things. Also R. The [ and ] keys turn in exact steps.') + tl('data-mode="scale"', TOOL_ICONS.scale, 'Size', '3', md('scale'), 'Stretch things. Also S, with something selected.')
+      + tl('data-tool="paint"', TOOL_ICONS.paint, 'Paint', '4', this.tool === 'paint', 'Click or drag over shapes to colour them, or turn them into lava.') + tl('data-tool="erase"', TOOL_ICONS.erase, 'Erase', '5', this.tool === 'erase', 'Click things to remove them. Ctrl+Z brings them back.') + '<i></i>'
+      + tl('data-act="mirror"', TOOL_ICONS.mirror, 'Mirror', 'M', !!this.mirror, 'Whatever you build on one side is built on the other side too.') + tl('data-act="snap"', TOOL_ICONS.snap, 'Snap', 'N', this.snap, 'Line things up in steps of 50. Hold Ctrl while dragging to switch it off for a moment.'));
+    set('.ed-strip', (this.tool === 'paint' ? `<div role="group" aria-label="Paint">${PAINTS.map((p) => `<button class="sw${this.brush === p ? ' on' : ''}" data-paint="${p}" style="--c:${p}" aria-label="Colour ${p}" aria-pressed="${this.brush === p}"></button>`).join('')}<label class="sw pick" style="--c:${this.brush === 'lava' ? '#888888' : this.brush}" data-tip="Any colour"><input type="color" data-paintpick="1" value="${this.brush === 'lava' ? '#888888' : this.brush}" aria-label="Any colour"></label><button data-paint="lava"${on(this.brush === 'lava')}>Lava</button></div>` : '')
+      + (this.tool === 'erase' ? '<div><span>Click things to remove them</span></div>' : '')
+      + (this.mirror ? `<div role="group" aria-label="Mirror"><span>Mirror</span>${MIRRORS.map((m) => `<button data-mirror="${m.id}"${on(this.mirror === m.id)} aria-pressed="${this.mirror === m.id}" data-tip="${m.help}">${m.name}</button>`).join('')}</div>` : ''));
+    const add = $('.ed-add'); add.hidden = !bm; add.innerHTML = bm ? `<div class="head" style="--m:${bm.color}"><h3>${bm.name}</h3><button data-build="free" aria-label="Close ${bm.name}">Close</button></div>${this.tools(bm.id)}` : ''; add.scrollTop = sideTop;
+    const side = $('.ed-ins'); side.hidden = !it && !this.mapOpen; side.innerHTML = side.hidden ? '' : ins; side.scrollTop = insTop; if (saving) { const k = $('.keep') as HTMLDetailsElement | null; if (k) k.open = true; }
+    const tile = (attr: string, pic: string, name: string, color = '') => `<button class="tile" ${attr}${color ? ` style="--c:${color}"` : ''}><span class="pic">${pic}</span><span>${name}</span></button>`;
+    const inside = (id: string) => {
+      const g = CATEGORIES.find((q) => q.id === id)!;
+      if (id === 'builders') return BUILD_MODES.map((q) => tile(`data-build="${q.id}"${on(this.build === q.id).replace('class="on"', 'aria-pressed="true"')} data-tip="${esc(q.blurb)}"`, BUILDER_ICONS[q.id], q.name, q.color)).join('');
+      if (id === 'mine') return `<label class="tile" data-tip="A .glb, .fbx, .obj or .stl file, straight from Blender. You can also drop it on the map. Collision is automatic."><span class="pic">${TOOL_ICONS.import}</span><span>${this.busy ? esc(this.busy) : 'Import 3D file'}</span><input type="file" accept="${ACCEPT}" aria-label="Import a 3D file"></label>`
+        + c.assets.map((a) => tile(`data-asset="${a.id}" data-tip="Adds another copy of this 3D file."`, '<b class="ext">.' + esc(a.ext) + '</b>', esc(a.name))).join('') + this.parts.map((p, i) => `<div class="part">${tile(`data-part="${i}" data-tip="part:${i}"`, partPicture(p), esc(p.name))}<button data-unpart="${i}" aria-label="Remove ${esc(p.name)}">×</button></div>`).join('')
+        + (this.parts.length ? '' : '<p>Select something you built and choose "Save as a part". It shows up here on every map.</p>');
+      return `${id === 'track' ? tile('data-act="draw" data-tip="Click points on the map and a smooth road follows them."', TOOL_ICONS.pen, 'Draw a road', g.color) : ''}${g.shapes.map((k) => { const q = PIECE_KINDS.find((z) => z.kind === k)!; return tile(`data-add="${k}" data-tip="piece:${k}" aria-description="${esc(q.help)}"`, drawing(k), q.name); }).join('')}${g.zones.map((k) => { const q = ZONE_KINDS.find((z) => z.kind === k)!; return tile(`data-zone="${k}" data-tip="zone:${k}" aria-description="${esc(q.help)}"`, ZONE_ICONS[k], q.name, q.color); }).join('')}`;
+    };
+    set('.ed-dock', `<div class="cats" role="tablist" aria-label="Inventory">${CATEGORIES.map((g) => `<button role="tab" data-cat="${g.id}" aria-selected="${g.id === this.cat}"${on(g.id === this.cat)} style="--m:${g.color}">${g.name}</button>`).join('')}</div>${CATEGORIES.map((g) => `<div class="tiles" role="tabpanel" aria-label="${g.name}" data-group="${g.id}"${g.id === this.cat ? '' : ' hidden'}>${inside(g.id)}</div>`).join('')}`);
+  }
+  /** The thing to press to get at `q`: itself, or the tab or button that brings it up. */
+  wayTo(q: string): Element | null {
+    const el = this.root.querySelector(q), g = el?.closest('[data-group]') as HTMLElement | null; if (g?.hidden) return this.root.querySelector(`[data-cat=${g.dataset.group}]`);
+    return el ?? (/^\[data-(rule|map=|act=check)/.test(q) ? this.root.querySelector('[data-act=map]') : null);
   }
   /** Pick or upload the 3D model a ball wears. */
   private ballModel(which: 'main' | 'sel', asset?: string) {

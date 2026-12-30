@@ -121,6 +121,7 @@ export class Game {
       creative: () => this.settings.creative, menuOpen: () => this.menu.open, focus: () => this.canvas.focus(),
       changed: () => { this.settings.mode = 'freeplay'; this.score = [0, 0]; if (this.editor.active) this.editor.begin(); else this.newArena(); this.loadScript(); saveSettings(this.settings); },
       enter: (cam) => { if (this.menu.open) this.menu.toggle(false); if (!this.editor.active) this.openEditor(); this.editor.begin(cam); },
+      find: (q) => this.editor.wayTo(q),
       count: () => { this.editor.resetCounts(); this.goals = 0; },
       dragging: () => this.editor.active && this.editor.dragging,
       state: () => ({ ...this.editor.lessonState(), playing: !this.editor.active, goals: this.goals, finished: !!this.course?.done, passed: this.course?.passed ?? 0 }),

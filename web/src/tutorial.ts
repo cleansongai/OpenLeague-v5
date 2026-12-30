@@ -31,6 +31,8 @@ export interface TutorialHost {
   /** Something is being dragged, so the map isn't settled yet. */
   dragging(): boolean;
   menuOpen(): boolean;
+  /** What to press for a step: the thing itself, or the tab it's under. */
+  find(target: string): Element | null;
   focus(): void;
 }
 
@@ -86,12 +88,12 @@ export class Tutorial {
     if (this.host.dragging()) return;
     const step = this.lesson.steps[this.i], { map, pieces, zones } = this.host.creative(), s: LessonState = { ...this.host.state(), now: { map, pieces, zones }, was: this.was };
     if (step.done(s)) { this.advance = 0.9; this.mark(); this.light(null); this.draw(true); return; }
-    this.light(s.playing || !step.target ? null : document.querySelector(`#editor ${typeof step.target === 'function' ? step.target(s) : step.target}`));
+    this.light(s.playing || !step.target ? null : this.host.find(typeof step.target === 'function' ? step.target(s) : step.target));
     if (step.hint && (this.hinted += dt) > 12 && this.hinted - dt <= 12) this.draw();
   }
   private light(el: Element | null) {
     if (el === this.lit) return; this.lit?.classList.remove('lesson-target'); this.lit = el; if (!el) return; el.classList.add('lesson-target');
-    const box = el.closest('.ed-side'); if (box) { const r = el.getBoundingClientRect(), b = box.getBoundingClientRect(); if (r.top < b.top + 8 || r.bottom > b.bottom - 8) box.scrollTop += r.top - b.top - b.height / 2; }
+    el.closest('.tiles') && el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); const box = el.closest('.ed-side'); if (box) { const r = el.getBoundingClientRect(), b = box.getBoundingClientRect(); if (r.top < b.top + 8 || r.bottom > b.bottom - 8) box.scrollTop += r.top - b.top - b.height / 2; }
   }
   private draw(ok = false) {
     const l = this.lesson; let h = '';

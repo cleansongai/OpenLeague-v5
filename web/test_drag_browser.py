@@ -1,6 +1,7 @@
 """Headless browser check of drag-to-place and surface snapping in the map editor. Run after: node web/build.mjs"""
 import http.server, threading, functools, pathlib, sys, json, tempfile, numpy as np, trimesh
 from playwright.sync_api import sync_playwright
+from hud_steps import patch
 HERE = pathlib.Path(__file__).parent; DIST, SHOTS, NM = HERE / "dist", HERE / "test-shots", HERE / "node_modules"; SHOTS.mkdir(exist_ok=True)
 class Quiet(http.server.SimpleHTTPRequestHandler):
     extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, ".wasm": "application/wasm", ".js": "text/javascript"}
@@ -20,7 +21,7 @@ sc.add_geometry(trimesh.creation.box((1, 7, 9)), node_name="OL_finish", geom_nam
 glb = pathlib.Path(tempfile.mkdtemp()) / "My Platform.glb"; sc.export(str(glb))
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"])
-    ctx = b.new_context(viewport={"width": 1280, "height": 720}); page = ctx.new_page()
+    ctx = b.new_context(viewport={"width": 1280, "height": 720}); page = ctx.new_page(); patch(page)
     page.on("pageerror", lambda e: errors.append(str(e))); page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
     cdn = "https://cdn.jsdelivr.net/npm/"
     page.route(cdn + "**", lambda r: r.fulfill(path=str(NM / r.request.url[len(cdn):].replace("@0.170.0", "").replace("@0.8.2", "").replace("@0.1.4", "")), content_type="text/javascript"))
@@ -45,7 +46,7 @@ with sync_playwright() as p:
         if drop: page.mouse.up()
         for m in mods: page.keyboard.up(m)
         page.wait_for_timeout(350)
-    def btn(q): page.locator(sel + q).scroll_into_view_if_needed(); page.wait_for_timeout(60); bb = page.locator(sel + q).bounding_box(); return (bb["x"] + bb["width"] / 2, bb["y"] + bb["height"] / 2)
+    def btn(q): page.reveal(sel + q); page.locator(sel + q).scroll_into_view_if_needed(); page.wait_for_timeout(60); bb = page.locator(sel + q).bounding_box(); return (bb["x"] + bb["width"] / 2, bb["y"] + bb["height"] / 2)
     last = lambda: ev(f"(() => {{ const p = {C}.pieces.at(-1); return [p.kind, p.x, p.y, p.z, p.rot, p.pitch, p.roll]; }})()")
     n = lambda: ev(f"[{C}.pieces.length, {C}.zones.length]"); near = lambda a, b, t=1: all(abs(p - q) <= t for p, q in zip(a, b))
     scene(block()); cam(-2600, 0, 1500, 0, -0.5)

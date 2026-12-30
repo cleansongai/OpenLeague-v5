@@ -151,12 +151,12 @@ export class MapView {
   goDark() { const f = this.scene.fog as THREE.Fog; f.color.set(0); f.near = 250; f.far = 1700; this.sky.visible = false; }
 
   /** The object being dragged in the editor: leave its pose alone. */
-  held: THREE.Object3D | null = null;
+  held = new Set<THREE.Object3D>();
   /** Pose movers for a (fractional) tick (null = at rest) and light up the next checkpoint. */
   update(tick: number | null, focus: THREE.Vector3, eye: THREE.Vector3, course: { next: Zone | null; recharge: number[]; taken?: Set<number> } | null) {
     this.sky.position.copy(eye);
     for (const { node, p, m, q } of this.movers) {
-      if (node === this.held) continue;
+      if (this.held.has(node)) continue;
       if (tick === null) { toThree(p.x, p.y, p.z, node.position); node.quaternion.copy(q); continue; }
       const { offset, angle } = motionPose(m, tick);
       toThree(p.x + offset[0], p.y + offset[1], p.z + offset[2], node.position);
@@ -177,6 +177,6 @@ export class MapView {
   }
   private clear() {
     this.group.traverse((n) => { if (n.userData.own) { const m = n as THREE.Mesh; m.geometry?.dispose(); const mt = m.material; if (mt) (Array.isArray(mt) ? mt : [mt]).forEach((q) => q.dispose()); } });
-    this.group.clear(); this.nodes = []; this.movers = []; this.held = null;
+    this.group.clear(); this.nodes = []; this.movers = []; this.held = new Set();
   }
 }

@@ -1,6 +1,7 @@
 """Headless browser check of the build modes, twists, power-ups, page API and the live link to the MCP server."""
 import subprocess, urllib.request, re, http.server, threading, functools, pathlib, sys, json, tempfile
 from playwright.sync_api import sync_playwright
+from hud_steps import patch
 HERE = pathlib.Path(__file__).parent; DIST, SHOTS, NM = HERE / "dist", HERE / "test-shots", HERE / "node_modules"; SHOTS.mkdir(exist_ok=True)
 class Quiet(http.server.SimpleHTTPRequestHandler):
     extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, ".wasm": "application/wasm", ".js": "text/javascript"}
@@ -11,7 +12,7 @@ def check(ok, msg):
     print(("ok   " if ok else "FAIL ") + msg); fails.extend([] if ok else [msg])
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"])
-    ctx = b.new_context(viewport={"width": 1280, "height": 720}); page = ctx.new_page()
+    ctx = b.new_context(viewport={"width": 1280, "height": 720}); page = ctx.new_page(); patch(page)
     page.on("pageerror", lambda e: errors.append(str(e))); page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
     cdn = "https://cdn.jsdelivr.net/npm/"
     page.route(cdn + "**", lambda r: r.fulfill(path=str(NM / r.request.url[len(cdn):].replace("@0.170.0", "").replace("@0.8.2", "").replace("@0.1.4", "")), content_type="text/javascript"))
@@ -26,7 +27,7 @@ with sync_playwright() as p:
     toast = lambda: page.inner_text("#toast")
     def empty(): ev("openleague.api.load({ name: 'T', map: { base: 'open', sky: 'day', ball: false } })"); page.wait_for_timeout(300)
     def mode(m): page.click(f"button[data-build={m}]"); page.wait_for_timeout(200)
-    empty(); page.keyboard.press("Tab"); page.wait_for_timeout(1000); check(page.locator("button[data-build]").count() == 5, "four build modes and free build"); shot("1-free")
+    empty(); page.keyboard.press("Tab"); page.wait_for_timeout(1000); check(page.locator("button[data-build]").count() == 4, "four builders"); shot("1-free")
     # rings
     mode("rings"); page.fill("[data-cmd=ring_run][data-arg=count]", "8"); page.click("button[data-run=ring_run]"); page.wait_for_timeout(600); check(ev(f"{C}.pieces.filter(p => p.kind === 'ring').length") == 8, "ring run: " + toast()); shot("2-rings")
     page.click("button[data-run=ring_run]"); page.wait_for_timeout(500); check(ev(f"{C}.pieces.filter(p => p.kind === 'ring').length") == 16 and page.input_value("[data-cmd=ring_run][data-arg=count]") == "8", "next level keeps my settings: " + toast())
@@ -38,7 +39,7 @@ with sync_playwright() as p:
     # road drawing
     empty(); page.keyboard.press("Tab"); page.wait_for_timeout(800); ev(f"(() => {{ const e = {G}.editor; e.cam.position.set(0, 5000, -5000); e.yaw = Math.PI / 2; e.pitch = -0.8; }})()"); page.wait_for_timeout(300)
     page.click("[data-act=road-start]"); page.wait_for_timeout(200)
-    for x, y in [(400, 600), (420, 400), (640, 280), (860, 400), (880, 600)]: page.mouse.click(x, y); page.wait_for_timeout(250)
+    for x, y in [(400, 540), (420, 400), (640, 280), (860, 400), (880, 540)]: page.mouse.click(x, y); page.wait_for_timeout(250)
     check(ev(f"{C}.pieces.length") == 1 and ev(f"{C}.pieces[0].points.length") == 5, "a road follows five clicks"); shot("4-drawing"); page.keyboard.press("Backspace"); page.wait_for_timeout(200); check(ev(f"{C}.pieces[0].points.length") == 4, "Backspace takes a point back"); page.keyboard.press("Enter"); page.wait_for_timeout(400)
     page.click("button[data-run=gates]"); page.wait_for_timeout(400); check(ev(f"{C}.zones.filter(z => z.kind === 'finish').length") == 1, "gates: " + toast()); page.locator("details[data-tool=obstacles] summary").click(); page.click("button[data-run=obstacles]"); page.wait_for_timeout(500); shot("5-race"); check(ev(f"{C}.pieces.filter(p => p.move).length") == 5, "obstacles: " + toast())
     page.keyboard.press("Tab"); page.wait_for_timeout(1500); run(120); car = ev(f"{G}.cur.cars[0].body.pos"); check(car[2] > -100, f"the car stands on the road (z {car[2]:.0f})"); shot("6-raceplay")
