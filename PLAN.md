@@ -121,6 +121,8 @@ Goal: beat the UDK + Kismet + map-loader workflow for custom map makers.
 - [x] Four build modes over one shared command layer (`web/src/commands.ts`): Rings & Races, Sports & Goals, Party Arenas, Twists. Smooth roads, lava, sumo with bots. `web/sim/build_test.ts`, `web/test_build_browser.py`
 - [x] Seeker ball (bots defend against it) and power-ups (bots use them): `web/src/homing.ts`, `web/src/powers.ts`
 - [x] MCP server and local HTTP API with a live link to the open game (`mcp/server.ts`, `docs/mcp.md`)
+- [x] Hands-on editor tutorial in three levels (`web/src/lessons.ts`, `web/src/tutorial.ts`, `web/test_tutorial_browser.py`)
+- [ ] Content packs: extra cars, map sets and themes as ordinary `.olmod` mods you switch on. One program, free packs, no separate editor. Waiting for the go-ahead
 - [ ] Online play with friends (the biggest gap; Hide and Seek needs it most)
 - [ ] Moving or removing the stadium's own boost pads; multi-select, prefabs, spline roads; curved path movers
 - [ ] Per-map leaderboards and thumbnails in the mod directory

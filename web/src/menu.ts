@@ -10,6 +10,7 @@ import { BODIES, SHADES, ACCENTS, RIMS, FLAMES, DECALS, ACTIONS, hitboxOf, keyLa
 import { DIFFICULTIES } from './bots.ts';
 import { BUILT_IN_MAPS, type BuiltInMap } from './maps.ts';
 import { MINI_GAMES } from './rounds.ts';
+import { LESSONS } from './lessons.ts';
 import { clampMap, GAME_MODES, setTwist, TWISTS, type GameModeId } from './pieces.ts';
 import { backupMap, lastMap } from './settings.ts';
 import { addAsset, assetBytes } from './assets.ts';
@@ -35,6 +36,7 @@ export class Menu {
   private view: GameModeId | null = null; // the mode card that's open
   private preview: Preview | null = null;
   onEdit: () => void = () => {};
+  onLearn: (id: string) => void = () => {};
   private modStatus = '';
   private exported: Uint8Array | null = null;
   private scriptTimer = 0;
@@ -197,7 +199,7 @@ export class Menu {
       const n = cr.pieces.length, z = cr.zones.length;
       return `<div class="cols"><div><h3>Map editor</h3>
           <p class="hint">Build inside the game: fly around, drop in shapes or whole Blender files, and press Tab to drive on it straight away.</p>
-          <div class="chips"><button data-editmap class="on">Open the editor (Tab)</button>${n || z ? '<button data-clearpieces>Start over</button>' : ''}</div>
+          <div class="chips"><button data-editmap class="on">Open the editor (Tab)</button>${LESSONS.map((l) => `<button data-learn="${l.id}" title="${esc(l.blurb)}">${l.name} tutorial</button>`).join('')}${n || z ? '<button data-clearpieces>Start over</button>' : ''}</div>
           <p class="hint">Now loaded: ${esc(cr.name)}, ${cr.map.base === 'open' ? 'open world' : 'stadium'}, ${n} piece${n === 1 ? '' : 's'}, ${z} zone${z === 1 ? '' : 's'}.</p></div>
         <div><h3>Templates</h3>${GAME_MODES.map((g) => `<h4 style="--m:${g.color}">${g.name}</h4>${this.templates(g.id)}`).join('')}${this.undoLoad()}
           <p class="hint">These use the same pieces you get. Load one and open the editor to see how it's built.</p></div></div>`;
@@ -277,6 +279,7 @@ export class Menu {
       this.onChange('mod'); this.toggle(false); return;
     }
     if (d.twist) { const w = setTwist(cr.map.twists, d.twist, cr.map.twists && d.twist in cr.map.twists ? null : TWISTS.find((t) => t.id === d.twist)!.def); if (w) cr.map.twists = w; else delete cr.map.twists; this.onChange('match'); this.render(); return; }
+    if (d.learn) { this.toggle(false); this.onLearn(d.learn); return; }
     if (d.view) { this.view = d.view as GameModeId; this.render(); return; }
     if (d.usemode) { cr.map.mode = d.usemode as GameModeId; s.mode = 'freeplay'; this.onChange('mod'); this.render(); return; }
     if ('lastmap' in d) { const m = lastMap(); if (m) { this.backup(); Object.assign(cr, m); s.mode = 'freeplay'; this.onChange('mod'); this.toggle(false); } return; }

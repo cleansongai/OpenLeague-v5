@@ -28,6 +28,9 @@ Object names say what a thing is for:
 | `anything_nocol`, `anything_ghost` | Visible, no collision |
 | `OL_start`, `OL_checkpoint_1`, `OL_finish`, `OL_boost`, `OL_launch`, `OL_teleport`, `OL_kill`, `OL_goal`, `OL_ball`, `OL_ballspawn`, `OL_trigger_door` | Gameplay zone. A box mesh sets its size; its +X axis is the facing direction. |
 
+## Learn by doing
+Press **Tutorial** at the top of the editor (or Esc, Creative, Maps) for three hands-on lessons: **Basic** (fly, place, move, drive a track), **Intermediate** (roads, races, moving and dangerous pieces) and **Advanced** (exact numbers, fair arenas, ball physics, launchers, twists). They run on a practice map; your own map comes back afterwards, even if you close the page halfway.
+
 ## Game modes
 A map carries its mode, so whoever you share it with plays it the way you meant. Pick it at the top of the editor's Map panel (it tells you what's still missing), or start from a template there or in Esc, Play.
 

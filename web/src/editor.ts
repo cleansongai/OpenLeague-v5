@@ -51,6 +51,7 @@ export interface EditorHost {
   play(from?: { pos: [number, number, number]; yaw: number }): void;
   menu(): void;
   menuOpen(): boolean;
+  tutorial(): void;
   toast(t: string, ms?: number): void;
 }
 type Sel = { type: 'piece' | 'zone'; index: number };
@@ -87,6 +88,7 @@ export class Editor {
   private vals: Record<string, Record<string, unknown>> = {};  // what's typed into the build tools
   private road: { base: string; points: V3[]; dots: THREE.Mesh[]; closed: boolean } | null = null; // being drawn
   private report: string[] | null = null;
+  private did = { looked: 0, flew: 0, panned: 0, undone: 0 }; // for the lessons
   private openTools = new Set(['ring_run', 'road', 'gates', 'pitch', 'sumo', 'building']);
 
   constructor(root: HTMLElement, canvas: HTMLCanvasElement, world: World, host: EditorHost) {
@@ -130,7 +132,7 @@ export class Editor {
       if (this.pan && (!this.active || !(e.buttons & 4))) this.endPan();
       if (this.active && this.pan) { this.panTo(e.clientX, e.clientY); this.pan.x = e.clientX; this.pan.y = e.clientY; return; }
       if (!this.active || !this.look) return;
-      this.yaw += (e.clientX - this.look.x) * 0.0032; this.pitch = Math.max(-1.55, Math.min(1.55, this.pitch - (e.clientY - this.look.y) * 0.0032));
+      this.did.looked += Math.hypot(e.clientX - this.look.x, e.clientY - this.look.y); this.yaw += (e.clientX - this.look.x) * 0.0032; this.pitch = Math.max(-1.55, Math.min(1.55, this.pitch - (e.clientY - this.look.y) * 0.0032));
       this.look = { x: e.clientX, y: e.clientY };
     });
     canvas.addEventListener('pointerup', (e) => {
@@ -162,6 +164,18 @@ export class Editor {
 
   // ---------------- build modes ----------------
   private args(cmd: Command) { const v = (this.vals[cmd.id] ??= {}); for (const a of cmd.args) if (!a.hidden && !(a.id in v)) v[a.id] = a.def; return v; }
+  /** Something is on the cursor or a gizmo is held. */
+  get dragging() { return !!this.drag || !!this.gizmo?.dragging; }
+  /** What a lesson can check. */
+  lessonState() { return { ...this.did, build: this.build as string, drawing: !!this.road, checked: !!this.report, selected: this.item() ?? null, open: (tool: string) => this.openTools.has(tool) }; }
+  resetCounts() { this.did = { looked: 0, flew: 0, panned: 0, undone: 0 }; }
+  /** A clean slate: another map, nothing to undo into, camera at a place (sim axes, degrees). */
+  begin(cam?: { pos: number[]; yaw: number; pitch: number }) {
+    if (this.road) { this.road.dots.forEach((d) => this.world.scene.remove(d)); this.road = null; }
+    this.undoStack.length = this.redoStack.length = 0; this.sel = null; this.build = 'free'; this.mode = 'translate'; this.applyMode();
+    if (cam) { toThree(cam.pos[0], cam.pos[1], cam.pos[2], this.cam.position); this.yaw = (cam.yaw * Math.PI) / 180; this.pitch = (cam.pitch * Math.PI) / 180; }
+    this.refresh(); this.panel(); this.attach();
+  }
   private command(cmd: Command, extra: Record<string, unknown> = {}) {
     const empty = !this.c.pieces.length, raw: Record<string, unknown> = { ...this.args(cmd), ...extra };
     if (cmd.place && !('x' in raw)) {
@@ -263,6 +277,7 @@ export class Editor {
   }
   /** Slide level across the map so the grabbed spot stays under the cursor. */
   private panTo(x: number, y: number) {
+    this.did.panned += Math.hypot(x - this.pan!.x, y - this.pan!.y);
     const p = this.pan!, at = (px: number, py: number) => {
       const r = this.canvas.getBoundingClientRect();
       this.ray.setFromCamera(new THREE.Vector2(((px - r.left) / r.width) * 2 - 1, -((py - r.top) / r.height) * 2 + 1), this.cam);
@@ -279,6 +294,7 @@ export class Editor {
   frame(dt: number, time: number) {
     const k = this.keys, fast = k.has('ShiftLeft') || k.has('ShiftRight') ? 3 : 1, d = this.speed * fast * dt;
     const typing = document.activeElement?.matches('input,select,textarea') && this.root.contains(document.activeElement);
+    if (!typing && ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE'].some((q) => k.has(q))) this.did.flew += d;
     if (!typing) this.move(new THREE.Vector3(((k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0)) * d, ((k.has('KeyE') ? 1 : 0) - (k.has('KeyQ') ? 1 : 0)) * d, ((k.has('KeyS') ? 1 : 0) - (k.has('KeyW') ? 1 : 0)) * d));
     this.cam.lookAt(this.cam.position.clone().add(this.dir()));
     if (this.drag) this.dragFrame();
@@ -297,6 +313,7 @@ export class Editor {
     this.redoStack.length = 0; this.host.save();
   }
   private step(from: string[], to: string[]) {
+    if (from === this.undoStack && from.length) this.did.undone++;
     const s = from.pop(); if (!s) { this.host.toast('Nothing to ' + (from === this.undoStack ? 'undo' : 'redo')); return; }
     to.push(this.snapshot()); Object.assign(this.c, JSON.parse(s)); this.sel = null; this.host.save(); this.refresh(); this.panel(); this.attach();
   }
@@ -555,7 +572,8 @@ export class Editor {
     if (performance.now() < this.noClickUntil) return; // the end of a drag, not a click
     const t = (e.target as HTMLElement).closest('button') as HTMLButtonElement | null; if (!t) return;
     const d = t.dataset; t.blur();
-    if (d.build) { if (this.road) this.endRoad(true); this.build = d.build as typeof this.build; this.panel(); this.root.querySelector('.ed-add')?.scrollTo(0, 0); }
+    if (d.act === 'tutorial') this.host.tutorial();
+    else if (d.build) { if (this.road) this.endRoad(true); this.build = d.build as typeof this.build; this.panel(); this.root.querySelector('.ed-add')?.scrollTo(0, 0); }
     else if (d.run) this.command(COMMANDS.find((q) => q.id === d.run)!);
     else if (d.act === 'road-start') this.startRoad();
     else if (d.act === 'road-end') this.endRoad(true);
@@ -656,7 +674,7 @@ export class Editor {
     this.root.innerHTML = `<div class="ed-bar" role="toolbar" aria-label="Editor tools">
         <button data-act="play" class="go">Play <kbd>Tab</kbd></button><button data-act="here">Drive from here <kbd>T</kbd></button><i></i>
         <button data-mode="translate"${on(this.mode === 'translate')}>Move <kbd>G</kbd></button><button data-mode="rotate"${on(this.mode === 'rotate')}>Rotate <kbd>R</kbd></button><button data-mode="scale"${on(this.mode === 'scale')}>Scale <kbd>S</kbd></button><button data-act="snap"${on(this.snap)} aria-pressed="${this.snap}">Snap</button><i></i>
-        <button data-act="undo"${this.undoStack.length ? '' : ' disabled'}>Undo</button><button data-act="redo"${this.redoStack.length ? '' : ' disabled'}>Redo</button><button data-act="menu">Menu</button></div>
+        <button data-act="undo"${this.undoStack.length ? '' : ' disabled'}>Undo</button><button data-act="redo"${this.redoStack.length ? '' : ' disabled'}>Redo</button><button data-act="tutorial">Tutorial</button><button data-act="menu">Menu</button></div>
       <div class="ed-side ed-add"><h3>Build mode</h3><div class="ed-modes"><button data-build="free"${on(this.build === 'free')} style="--m:#e2e8f0">Free build</button>${BUILD_MODES.map((q) => `<button data-build="${q.id}"${on(this.build === q.id)} style="--m:${q.color}">${q.name}</button>`).join('')}</div>${bm ? this.tools(bm.id) : ''}
         ${bm?.id === 'twists' ? '' : `<h3>Import a 3D file</h3><label class="filebtn">Choose or drop a file<input type="file" accept="${ACCEPT}"></label><p>${this.busy ? esc(this.busy) : '.glb .fbx .obj .stl, straight from Blender. Collision is automatic.'}</p>
         <h3>Shapes</h3><p>Drag onto the map, or click to add in the middle.</p><div class="chips">${PIECE_KINDS.filter((k) => !bm || bm.shapes.includes(k.kind)).map((k) => `<button data-add="${k.kind}" data-tip="piece:${k.kind}" aria-description="${esc(k.help)}">${k.name}</button>`).join('')}</div>

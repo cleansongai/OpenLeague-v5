@@ -17,6 +17,7 @@ import { HideSeek, MiniGame, Sumo, SUMO_BUMP, type Round, type RoundApi } from '
 import { navOf, type Draft } from './commands.ts';
 import { Touch } from './touch.ts';
 import { Twists, type TwistApi } from './twists.ts';
+import { Tutorial, recoverMap } from './tutorial.ts';
 import { Homing, Hunter, Keeper, type GoalOf, type Practice } from './homing.ts';
 import { Powers, type PowerApi } from './powers.ts';
 import { assetTriangles, hydrate } from './assets.ts';
@@ -95,8 +96,9 @@ export class Game {
     this.settings = settings;
     applyBindings(settings.keys);
     this.controls = new Controls(canvas);
+    recoverMap(this.settings.creative); // a lesson was cut off last time
     this.menu = new Menu(menuRoot, sim, settings, this.controls, (what) => this.onSettings(what));
-    this.menu.onEdit = () => this.openEditor();
+    this.menu.onEdit = () => this.openEditor(); this.menu.onLearn = (id) => this.tutorial.start(id);
     addEventListener('keydown', (e) => {
       if (e.code === 'Tab' && !this.menu.open && !this.editor.active) { e.preventDefault(); if (!e.repeat) this.openEditor(); return; }
       if (e.code === 'Escape' && !e.repeat) { e.preventDefault(); this.menu.toggle(); if (!this.menu.open) this.canvas.focus(); }
@@ -113,7 +115,15 @@ export class Game {
     this.world.setExtraBalls(ballSlots(this.settings.creative.zones).map((q) => this.settings.creative.zones[q.zone].ball!));
     this.editor = new Editor(document.getElementById('editor')!, canvas, this.world, {
       creative: () => this.settings.creative, save: () => saveSettings(this.settings), toast: (t, ms) => this.hud.toast(t, ms),
-      menu: () => this.menu.toggle(true), menuOpen: () => this.menu.open, play: (from) => this.leaveEditor(from),
+      menu: () => this.menu.toggle(true), menuOpen: () => this.menu.open, play: (from) => this.leaveEditor(from), tutorial: () => this.tutorial.choose(),
+    });
+    this.tutorial = new Tutorial(document.getElementById('lesson')!, {
+      creative: () => this.settings.creative, menuOpen: () => this.menu.open, focus: () => this.canvas.focus(),
+      changed: () => { this.settings.mode = 'freeplay'; this.score = [0, 0]; if (this.editor.active) this.editor.begin(); else this.newArena(); this.loadScript(); saveSettings(this.settings); },
+      enter: (cam) => { if (this.menu.open) this.menu.toggle(false); if (!this.editor.active) this.openEditor(); this.editor.begin(cam); },
+      count: () => { this.editor.resetCounts(); this.goals = 0; },
+      dragging: () => this.editor.active && this.editor.dragging,
+      state: () => ({ ...this.editor.lessonState(), playing: !this.editor.active, goals: this.goals, finished: !!this.course?.done, passed: this.course?.passed ?? 0 }),
     });
     this.cam.ballCam = this.settings.ballCam;
     this.cam.settings = this.settings.camera;
@@ -378,7 +388,10 @@ export class Game {
     enter: (zone, id) => this.script?.enter(zone, id),
   };
 
+  private tutorial!: Tutorial;
+  private goals = 0; // scored since a lesson step began
   private scoreGoal(team: number, ball = -1, worth = 1) {
+    this.goals++;
     if (this.round?.goal(worth)) { // the clock keeps running: just put that ball back
       if (ball >= 0) this.course?.sendHome(ball, this.courseApi); else if (this.openWorld) this.resetBall(); else this.courseApi.setBall([0, 0, 95], [0, 0, -1]);
       this.hud.toast('Goal!', 900); return;
@@ -441,6 +454,7 @@ export class Game {
     const loop = (now: number) => {
       const dt = this.last ? Math.min((now - this.last) / 1000, 0.1) : 0;
       this.last = now;
+      this.tutorial.tick(dt);
       this.frame(dt);
       requestAnimationFrame(loop);
     };
@@ -449,11 +463,12 @@ export class Game {
 
   say(t: string) { this.hud.toast(t, 2000); }
   /** Something is half-done in the editor (a drag or a road), so the map isn't settled. */
-  get editing() { return this.editor.active && this.editor.midAction; }
+  get editing() { return this.tutorial.active || (this.editor.active && this.editor.midAction); }
   getSaved(): Settings { return this.settings; }
 
   private onSettings(what: Change) {
     const s = this.settings;
+    if (what === 'mod') this.tutorial.mapReplaced();
     if (what === 'car' || what === 'match' || what === 'arena' || what === 'creative-car') this.newArena();
     if (what === 'camera') { this.cam.settings = s.camera; this.resize(); }
     if (what === 'keys') applyBindings(s.keys);
