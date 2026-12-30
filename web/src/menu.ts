@@ -10,7 +10,7 @@ import { BODIES, SHADES, ACCENTS, RIMS, FLAMES, DECALS, ACTIONS, hitboxOf, keyLa
 import { DIFFICULTIES } from './bots.ts';
 import { BUILT_IN_MAPS, type BuiltInMap } from './maps.ts';
 import { MINI_GAMES } from './rounds.ts';
-import { clampMap, GAME_MODES, TWISTS, type GameModeId } from './pieces.ts';
+import { clampMap, GAME_MODES, setTwist, TWISTS, type GameModeId } from './pieces.ts';
 import { backupMap, lastMap } from './settings.ts';
 import { addAsset, assetBytes } from './assets.ts';
 import { PHYSICS_PRESETS, PHYSICS_LIMITS, exportMod, importMod, modToText, modFromText, sanitizeCar } from './mod.ts';
@@ -276,7 +276,7 @@ export class Menu {
       this.load(BUILT_IN_MAPS[Number(d.loadmap)]); s.mode = 'freeplay';
       this.onChange('mod'); this.toggle(false); return;
     }
-    if (d.twist) { const w = { ...cr.map.twists }; if (d.twist in w) delete w[d.twist]; else w[d.twist] = TWISTS.find((t) => t.id === d.twist)!.def; if (Object.keys(w).length) cr.map.twists = w; else delete cr.map.twists; this.onChange('match'); this.render(); return; }
+    if (d.twist) { const w = setTwist(cr.map.twists, d.twist, cr.map.twists && d.twist in cr.map.twists ? null : TWISTS.find((t) => t.id === d.twist)!.def); if (w) cr.map.twists = w; else delete cr.map.twists; this.onChange('match'); this.render(); return; }
     if (d.view) { this.view = d.view as GameModeId; this.render(); return; }
     if (d.usemode) { cr.map.mode = d.usemode as GameModeId; s.mode = 'freeplay'; this.onChange('mod'); this.render(); return; }
     if ('lastmap' in d) { const m = lastMap(); if (m) { this.backup(); Object.assign(cr, m); s.mode = 'freeplay'; this.onChange('mod'); this.toggle(false); } return; }

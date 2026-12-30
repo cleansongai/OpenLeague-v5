@@ -32,6 +32,44 @@ export class Homing {
   }
 }
 
+/** The other kind of seeker: it hunts players. It goes after someone on the other team from whoever hit it last. Drive
+ *  into it and it turns on them; get caught and it throws your car, takes a breath, and stays after your team. */
+export class Hunter {
+  /** The team that hit it back last, or -1 before that. */
+  team = -1; hits = 0; prey: number | null = null; private rest = 0; private cool = 0; private last: number[] | null = null; private was = new Map<number, number[]>(); private idle = 0;
+  /** Starts by itself, without waiting for a first touch (balls placed on a map). */
+  readonly eager: boolean;
+  constructor(eager = false) { this.eager = eager; }
+  reset() { this.team = -1; this.hits = 0; this.prey = null; this.rest = 0; this.cool = 0; this.last = null; this.idle = 0; this.was.clear(); }
+  get speed() { return Math.min(3200, 1050 + this.hits * 110); }
+  /** Bend the ball towards a point; returns its new velocity. */
+  steer(b: { pos: number[]; vel: number[] }, at: number[], ticks = 1): [number, number, number] {
+    const to = [0, 1, 2].map((k) => at[k] - b.pos[k]), d = len(to) || 1, sp = len(b.vel), turn = (1.9 + this.speed / 3000) * DT * ticks, dir = [0, 1, 2].map((k) => (sp > 1 ? b.vel[k] / sp : 0) + (to[k] / d) * turn), l = len(dir) || 1, next = sp + Math.max(-12 * ticks, Math.min(12 * ticks, this.speed - sp));
+    return [0, 1, 2].map((k) => (dir[k] / l) * next + (k === 2 ? 650 * DT * ticks * 0.8 : 0)) as [number, number, number];
+  }
+  /** Where the hunted car will be `ticks` from now, for predicting the ball's path. Null while it isn't hunting. */
+  aim(cars: CarState[], ticks = 0): number[] | null { const c = this.rest > ticks ? null : cars.find((q) => q.id === this.prey); return c ? [0, 1, 2].map((k) => c.body.pos[k] + (k < 2 ? c.body.vel[k] * Math.min(1, ticks / 120) : 0)) : null; }
+  /** Once per tick, after the sim. `caught`: this car was run down. `marked`: the hunt just moved to this car. */
+  tick(b: Body, radius: number, cars: CarState[]): { vel: [number, number, number] | null; caught: number | null; marked: number | null } {
+    if (this.cool > 0) this.cool--; if (this.rest > 0) this.rest--;
+    const v = b.vel as number[], out = { vel: null as [number, number, number] | null, caught: null as number | null, marked: null as number | null }, alive = cars.filter((c) => !c.isDemoed);
+    if (this.last && !this.cool && len([v[0] - this.last[0], v[1] - this.last[1], v[2] - this.last[2]]) > 90) {
+      let near: CarState | null = null, best = radius + 125; for (const c of alive) { const d = len([0, 1, 2].map((k) => c.body.pos[k] - b.pos[k])); if (d < best) { best = d; near = c; } }
+      if (near) {
+        const w = this.was.get(near.id) ?? near.body.vel, into = [0, 1, 2].reduce((s, k) => s + (w[k] * (b.pos[k] - near!.body.pos[k])) / (best || 1), 0); this.cool = 20;
+        if (near.id !== this.prey || into > 450) { this.team = near.team; this.hits++; this.rest = alive.some((c) => c.team !== near!.team) ? 30 : 130; this.prey = null; } // hit back
+        else { out.caught = near.id; this.hits = Math.max(0, this.hits - 3); this.rest = 150; this.prey = null; if (this.team < 0) this.team = 1 - near.team; }
+      }
+    }
+    this.was.clear(); for (const c of cars) this.was.set(c.id, [...c.body.vel]);
+    if (this.team < 0 && this.eager) this.idle++;
+    if ((this.team >= 0 || this.idle > 180) && !this.rest && !alive.some((c) => c.id === this.prey)) { // pick someone: the closest on the other team, or whoever there is
+      const foes = alive.filter((c) => c.team !== this.team), d = (c: CarState) => len([0, 1, 2].map((k) => c.body.pos[k] - b.pos[k])); const c = (foes.length ? foes : alive).reduce<CarState | null>((x, y) => (!x || d(y) < d(x) ? y : x), null); this.prey = c?.id ?? null; out.marked = this.prey;
+    }
+    const at = this.aim(cars); if (at) out.vel = this.steer(b, [at[0], at[1], Math.max(at[2], radius)]); this.last = [...(out.vel ?? v)]; return out;
+  }
+}
+
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a)), clamp = (v: number) => Math.max(-1, Math.min(1, v));
 /** Seconds a car needs to cover `d` uu starting at `v` uu/s, flat out. */
 function runTime(d: number, v: number, boost: boolean) { let t = 0; for (; d > 0 && t < 5; t += 1 / 60) { const a = v < 0 ? 3500 : v < 1400 ? 1600 - v * 1.03 : v < 1410 ? 160 : 0; v = Math.min(2300, v + (a + (boost ? 990 : 0)) / 60); d -= v / 60; } return t; }

@@ -7,7 +7,7 @@ import { Course, type CourseApi } from '../src/course.ts';
 import { Driver, HideSeek, MiniGame, Sumo, SUMO_BUMP, type Round, type RoundApi } from '../src/rounds.ts';
 import { Touch } from '../src/touch.ts';
 import { Twists, type TwistApi } from '../src/twists.ts';
-import { Homing, Keeper } from '../src/homing.ts';
+import { Homing, Hunter, Keeper } from '../src/homing.ts';
 import { Powers, POWERS, type PowerApi } from '../src/powers.ts';
 import { Bot, predictBall } from '../src/bots.ts';
 import { BUILT_IN_MAPS } from '../src/maps.ts';
@@ -81,7 +81,7 @@ check(true, `${COMMANDS.length} commands run`);
   const s = fresh(); run(s, 'add_piece', { kind: 'block', z: -60, w: 8000, l: 8000, h: 60 }); run(s, 'add_zone', { kind: 'start' }); const said = run(s, 'scatter', { count: 40, area: 7000 }); const cov = s.pieces.slice(1); check(cov.length > 25 && cov.every((p) => Math.hypot(p.x, p.y) > 250) && cov.every((p, i) => cov.every((q, j) => i === j || Math.hypot(p.x - q.x, p.y - q.y) > 200)), `scatter keeps things apart and off the start (${said})`); check(/^\d+ hiding/.test(run(s, 'hiding_spots', { count: 8 })), 'hiding spots are found on a scattered map');
 }
 // ---- twists ----
-for (const id of TWISTS.map((t) => t.id).filter((q) => !['dark', 'size', 'seeker', 'powers'].includes(q))) {
+for (const id of TWISTS.map((t) => t.id).filter((q) => !['dark', 'size', 'seeker', 'hunter', 'powers'].includes(q))) {
   const a = sim.createArena(), cars = [a.addCar(0, 0), a.addCar(0, 1)], base = a.getConfig(), tw = new Twists({ [id]: TWISTS.find((t) => t.id === id)!.def }, base, true, 5), said: string[] = [], api: TwistApi = { setBall: (b) => a.setBall(b), setCar: (c) => a.setCar(c), config: (c) => a.setConfig({ ...a.getConfig(), ...c }), message: (t) => said.push(t) };
   a.resetKickoff(1); a.setCar({ ...a.getState().cars[0], body: { ...still0([0, -900, 17]), rot: [0, 1, 0, -1, 0, 0, 0, 0, 1] as never } }); tw.reset(api); let hold = 0, last = [0, 0, 0], shoved = false, g = new Set<number>(), swapped = false;
   for (let t = 0; t < 120 * 26; t++) { a.setInput(cars[0], id === 'freeze' || t < 400 ? { throttle: 1, boost: true } : {}); const x0 = a.getState().cars[0].body.pos[1]; a.step(1); const s = a.getState(); tw.tick(s, api); const n = a.getState(); if (Math.hypot(...n.ball.vel) === 0 && t > 300) hold++; if (Math.hypot(n.ball.vel[0] - s.ball.vel[0], n.ball.vel[1] - s.ball.vel[1]) > 500) shoved = true; g.add(Math.round(a.getConfig().gravityZ)); if (Math.abs(n.cars[0].body.pos[1] - x0) > 1000) swapped = true; last = n.ball.pos; } void last;
@@ -108,6 +108,16 @@ for (const k of [0.5, 2]) { const h = structuredClone(box), v = (q: number[]) =>
   const a = sim.createArena({ boostUsedPerSecond: 0 }), bots = [0, 1, 2, 3].map((i) => new Bot(a.addCar(0, i % 2), i % 2, 'pro', i + 1)), ids = a.getState().cars.map((c) => c.id), ks = ids.map((id, i) => new Keeper(id, 1, i >> 1)), h = new Homing(), r: number[] = []; let path = predictBall(pr, a.getState().ball); a.resetKickoff(3);
   for (let t = 0; t < 120 * 150; t++) { const s = a.getState(); if (t % 6 === 0) path = predictBall(pr, s.ball, h.team >= 0 ? (b, k) => ({ ...b, vel: h.steer(b, goalOf(h.team), k) }) : undefined); bots.forEach((b, i) => a.setInput(ids[i], ks[i].act(s.cars[i], s.ball, h, path, t, goalOf, practice) ?? b.act(s, path))); a.step(1); const q = a.getState(), v = h.tick(q.ball, 91, q.cars, goalOf); if (v) a.setBall({ ...q.ball, vel: v }); if (a.pollEvents().some((e) => e.type === 1)) { r.push(h.hits); a.resetKickoff(t); h.reset(); bots.forEach((b) => b.reset()); ks.forEach((k) => k.reset()); } }
   const avg = [...r, h.hits].reduce((x, y) => x + y, 0) / (r.length + 1); check(avg >= 6, `2v2 bots rally: ${avg.toFixed(1)} touches a goal (${r.join(', ')}, then ${h.hits})`); a.destroy(); pr.destroy(); hid.destroy();
+}
+// ---- the seeker that hunts players ----
+{
+  const face = (a: ReturnType<typeof sim.createArena>, id: number, x: number, y: number, vy = 0) => a.setCar({ ...a.getState().cars.find((c) => c.id === id)!, body: { ...still0([x, y, 17]), rot: [0, -1, 0, 1, 0, 0, 0, 0, 1] as never, vel: [0, vy, 0] as never } });
+  const go = (drive: Input, vy: number, side = 0) => { const a = sim.createArena(), foe = a.addCar(0, 0), me = a.addCar(0, 1), h = new Hunter(); a.resetKickoff(1); face(a, foe, 3000, -4500); face(a, me, 0, 3000, vy); h.team = 0; a.setBall({ ...still0([side, -1500, 93]), vel: [0, 900, 0] as never }); let caught = -1, turned = -1, closest = 1e9; for (let t = 0; t < 1200 && caught < 0 && turned < 0; t++) { a.setInput(me, drive); a.step(1); const s = a.getState(), r = h.tick(s.ball, 91, s.cars); if (r.vel) a.setBall({ ...s.ball, vel: r.vel }); if (r.caught === me) caught = t; if (h.team === 1) turned = t; closest = Math.min(closest, Math.hypot(...[0, 1, 2].map((k) => s.ball.pos[k] - s.cars[1].body.pos[k]))); } let after = false; if (turned >= 0) for (let t = 0; t < 240; t++) { a.step(1); const s = a.getState(), r = h.tick(s.ball, 91, s.cars); if (r.vel) a.setBall({ ...s.ball, vel: r.vel }); after ||= r.marked === foe; } a.destroy(); return { caught, turned, after, closest }; };
+  const parked = go({}, 0, 1500), hit = go({ throttle: 1, boost: true }, -900); check(parked.caught > 0 && parked.turned < 0, `player seeker: a parked car gets caught (${(parked.caught / 120).toFixed(1)} s)`); check(hit.turned > 0 && hit.caught < 0 && hit.after, `driving into it turns it on the other team (${JSON.stringify(hit)})`);
+  const a = sim.createArena({ boostUsedPerSecond: 0 }), pr = sim.createArena(), bots = [0, 1, 2, 3].map((i) => new Bot(a.addCar(0, i % 2), i % 2, 'pro', i + 1)), ids = a.getState().cars.map((c) => c.id), h = new Hunter(); let path = predictBall(pr, a.getState().ball), caught = 0, hits = 0, goals = 0, was = 0; a.resetKickoff(3);
+  for (let t = 0; t < 120 * 120; t++) { const s = a.getState(); let n = 0; if (t % 6 === 0) path = predictBall(pr, s.ball, (b, k) => { n += k; const at = h.aim(s.cars, n); return at ? { ...b, vel: h.steer(b, at, k) } : b; }); bots.forEach((b, i) => a.setInput(ids[i], b.act(s, path))); a.step(1); const q = a.getState(), r = h.tick(q.ball, 91, q.cars); if (r.vel) a.setBall({ ...q.ball, vel: r.vel }); if (r.caught !== null) caught++; if (h.hits > was) hits++; was = h.hits; if (a.pollEvents().some((e) => e.type === 1)) { goals++; a.resetKickoff(t); h.reset(); was = 0; bots.forEach((b) => b.reset()); } }
+  check(hits > caught && hits > 15 && goals > 0, `bots play it 2v2 for 2 minutes: ${hits} hit back, ${caught} caught, ${goals} goals`); a.destroy(); pr.destroy();
+  const both = clampMap({ ...DEFAULT_MAP, twists: { seeker: 1, hunter: 1 } }), d = fresh(); run(d, 'twist_seeker'); run(d, 'twist_hunter'); check(Object.keys(both.twists!).length === 1 && Object.keys(d.map.twists!).join() === 'hunter', 'the ball seeks goals or players, never both');
 }
 // ---- power-ups ----
 {

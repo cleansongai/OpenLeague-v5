@@ -42,7 +42,7 @@ export interface BallProps {
   maxSpeed: number;  // uu/s
   hit: number;       // extra punch from car hits (1 = normal)
   gravity: number;   // times the map's gravity (0 = floats, negative = falls up)
-  seeker?: boolean;  // homes in on a goal after a touch
+  seeker?: true | 'player';  // homes in on a goal after a touch, or hunts players
   color?: string; asset?: string;
 }
 export const DEFAULT_BALL: BallProps = { radius: 91.25, mass: 30, bounce: 0.6, friction: 0.35, drag: 0.03, maxSpeed: 6000, hit: 1, gravity: 1 };
@@ -52,7 +52,8 @@ export const BALL_PRESETS: { id: string; name: string; props: BallProps }[] = [
   { id: 'bowling', name: 'Bowling ball', props: { ...DEFAULT_BALL, radius: 75, mass: 400, bounce: 0.15, friction: 0.6, hit: 0.15 } },
   { id: 'bouncy', name: 'Super bouncy', props: { ...DEFAULT_BALL, radius: 60, mass: 15, bounce: 0.97, drag: 0.01 } },
   { id: 'giant', name: 'Giant', props: { ...DEFAULT_BALL, radius: 350, mass: 120 } },
-  { id: 'seeker', name: 'Seeker', props: { ...DEFAULT_BALL, color: '#fb7185', seeker: true } },
+  { id: 'seeker', name: 'Goal seeker', props: { ...DEFAULT_BALL, color: '#fb7185', seeker: true } },
+  { id: 'hunter', name: 'Player seeker', props: { ...DEFAULT_BALL, color: '#ef4444', seeker: 'player' } },
   { id: 'puck', name: 'Puck', props: { ...DEFAULT_BALL, radius: 80, mass: 25, bounce: 0.95, friction: 0, drag: 0.002, gravity: 3, hit: 0.8 } },
   { id: 'space', name: 'Zero gravity', props: { ...DEFAULT_BALL, gravity: 0, drag: 0.1 } },
 ];
@@ -352,7 +353,7 @@ export function clampBall(b: Partial<BallProps> | undefined): BallProps {
   const out: BallProps = { radius: r2(num(b?.radius, 15, 500, d.radius)), mass: r2(num(b?.mass, 0.5, 5000, d.mass)), bounce: r2(num(b?.bounce, 0, 1.5, d.bounce)), friction: r2(num(b?.friction, 0, 5, d.friction)),
     drag: r2(num(b?.drag, 0, 0.99, d.drag)), maxSpeed: r2(num(b?.maxSpeed, 100, 20000, d.maxSpeed)), hit: r2(num(b?.hit, 0, 20, d.hit)), gravity: r2(num(b?.gravity, -3, 5, d.gravity)) };
   const c = color(b?.color); if (c) out.color = c;
-  if (b?.seeker) out.seeker = true;
+  if (b?.seeker) out.seeker = b.seeker === 'player' ? 'player' : true;
   if (b?.asset) out.asset = String(b.asset).slice(0, 80);
   return out;
 }
@@ -375,7 +376,8 @@ export function clampZone(z: Partial<Zone>): Zone {
 }
 /** "Rocket car soccer, but...": one bent rule each. Values are stored in the map and work in matches too. */
 export const TWISTS: { id: string; name: string; label: string; unit: string; min: number; max: number; step: number; def: number; help: string }[] = [
-  { id: 'seeker', name: 'the ball hunts for the goal', label: 'Seeker ball', unit: '', min: 1, max: 1, step: 1, def: 1, help: 'Touch the ball and it curves towards the other goal, faster every time. Block it to send it back.' },
+  { id: 'seeker', name: 'the ball hunts for the goal', label: 'Seeker: goals', unit: '', min: 1, max: 1, step: 1, def: 1, help: 'Touch the ball and it curves towards the other goal, faster every time. Block it to send it back.' },
+  { id: 'hunter', name: 'the ball hunts players', label: 'Seeker: players', unit: '', min: 1, max: 1, step: 1, def: 1, help: 'The ball chases someone on the other team. Drive into it to turn it on them; if it catches you it throws your car. Goals still count.' },
   { id: 'powers', name: 'everyone has power-ups', label: 'Power-ups', unit: 's between', min: 2, max: 60, step: 1, def: 8, help: 'Every car gets a random power, bots too: punch, freeze, magnet, grapple, twister and more. Middle mouse or G uses it.' },
   { id: 'faster', name: 'the ball gets faster every hit', label: 'Faster every hit', unit: '% per hit', min: 1, max: 50, step: 1, def: 8, help: 'Each touch adds speed. It calms down after a goal.' },
   { id: 'grow', name: 'the ball grows every hit', label: 'Growing ball', unit: '% per hit', min: 1, max: 50, step: 1, def: 6, help: 'Each touch makes the ball bigger, up to three times its size.' },
@@ -386,6 +388,10 @@ export const TWISTS: { id: string; name: string; label: string; unit: string; mi
   { id: 'dark', name: 'you can only see the ball', label: 'Pitch black', unit: '', min: 1, max: 1, step: 1, def: 1, help: 'Everything goes dark except the ball and your own car.' },
   { id: 'size', name: 'the cars are the wrong size', label: 'Car size', unit: '× size', min: 0.5, max: 2, step: 0.1, def: 0.5, help: 'Every car is scaled, hitbox included. 0.5 is half size, 2 is double.' },
 ];
+/** Switch a twist on or off (null). The ball can only seek one thing at a time. */
+export function setTwist(on: Record<string, number> | undefined, id: string, value: number | null): Record<string, number> | undefined {
+  const w = { ...on }; if (value === null) delete w[id]; else { w[id] = value; if (id === 'seeker') delete w.hunter; if (id === 'hunter') delete w.seeker; } return Object.keys(w).length ? w : undefined;
+}
 export function clampRules(r: Partial<Rules> | undefined): Rules {
   const d = DEFAULT_RULES, int = (v: unknown, lo: number, hi: number, x: number) => Math.round(num(v, lo, hi, x));
   return { role: r?.role === 'hide' ? 'hide' : 'seek', hiders: int(r?.hiders, 1, 7, d.hiders), hideTime: int(r?.hideTime, 3, 120, d.hideTime), roundTime: int(r?.roundTime, 10, 1800, d.roundTime),
@@ -395,6 +401,7 @@ export function clampRules(r: Partial<Rules> | undefined): Rules {
 export function clampMap(m: Partial<MapInfo> | undefined, zones: { kind?: string }[] = []): MapInfo {
   const mode = GAME_MODES.some((g) => g.id === m?.mode) ? m!.mode! : zones.some((z) => z.kind === 'finish') ? 'trials' : 'default';
   const twists: Record<string, number> = {}; for (const t of TWISTS) if (m?.twists && Number.isFinite(Number(m.twists[t.id])) && t.id in m.twists) twists[t.id] = num(m.twists[t.id], t.min, t.max, t.def);
+  if (twists.seeker) delete twists.hunter;
   return { mode, rules: clampRules(m?.rules), ...(Object.keys(twists).length ? { twists } : {}), ...(m?.freeBoost ? { freeBoost: true } : {}), base: m?.base === 'open' ? 'open' : 'arena', sky: m?.sky === 'day' || m?.sky === 'sunset' ? m.sky : 'night',
     killZ: num(m?.killZ, -MAP_LIMIT, MAP_LIMIT, -3000), ball: m?.ball !== false,
     ...(m?.ballAsset ? { ballAsset: String(m.ballAsset).slice(0, 80) } : {}) };

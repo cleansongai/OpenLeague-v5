@@ -17,7 +17,7 @@ import { HideSeek, MiniGame, Sumo, SUMO_BUMP, type Round, type RoundApi } from '
 import { navOf, type Draft } from './commands.ts';
 import { Touch } from './touch.ts';
 import { Twists, type TwistApi } from './twists.ts';
-import { Homing, Keeper, type GoalOf, type Practice } from './homing.ts';
+import { Homing, Hunter, Keeper, type GoalOf, type Practice } from './homing.ts';
 import { Powers, type PowerApi } from './powers.ts';
 import { assetTriangles, hydrate } from './assets.ts';
 import { Editor } from './editor.ts';
@@ -74,6 +74,7 @@ export class Game {
   private twists: Twists | null = null;
   private powers: Powers | null = null;
   private keepers = new Map<number, { k: Keeper; practice: Practice }>(); // bots against the seeker ball
+  private hunters = new Map<number, Hunter>();  // the same for balls that hunt players
   private seekers = new Map<number, Homing>(); // by extra ball, -1 = the main ball
   private editor: Editor;
   private camBall = -1;
@@ -134,7 +135,7 @@ export class Game {
     // (timed courses always use real boost, so best times are comparable)
     const timed = this.settings.creative.zones.some((z) => z.kind === 'finish');
     if (this.gameMode === 'mini' && this.settings.creative.map.rules.game === 'sumo') return { bumpForceScale: SUMO_BUMP, ...c };
-    if (this.settings.creative.map.freeBoost || this.settings.creative.map.twists?.seeker) return { ...c, boostUsedPerSecond: 0 };
+    if (this.settings.creative.map.freeBoost || this.settings.creative.map.twists?.seeker || this.settings.creative.map.twists?.hunter) return { ...c, boostUsedPerSecond: 0 };
     return this.settings.mode === 'freeplay' && this.settings.unlimitedBoost && !timed && !this.hasRounds ? { ...c, boostUsedPerSecond: 0 } : { ...c };
   }
 
@@ -223,7 +224,8 @@ export class Game {
     this.twists = s.creative.map.twists ? new Twists(s.creative.map.twists, this.arena.getConfig(), this.mapHasBall, (Date.now() & 0xffff) + 1) : null;
     this.powers = s.creative.map.twists?.powers ? new Powers(s.creative.map.twists.powers, this.mapHasBall, this.playerId, (Date.now() & 0xffff) + 3) : null;
     this.seekers.clear(); for (const e of this.keepers.values()) e.practice.arena.destroy(); this.keepers.clear(); if (s.creative.map.twists?.seeker && this.mapHasBall) this.seekers.set(-1, new Homing());
-    ballSlots(s.creative.zones).forEach((q, i) => { if (s.creative.zones[q.zone].ball!.seeker) this.seekers.set(i, new Homing()); });
+    this.hunters.clear(); if (s.creative.map.twists?.hunter && this.mapHasBall) this.hunters.set(-1, new Hunter());
+    ballSlots(s.creative.zones).forEach((q, i) => { const k = s.creative.zones[q.zone].ball!.seeker; if (k === 'player') this.hunters.set(i, new Hunter(true)); else if (k) this.seekers.set(i, new Homing()); });
     if (s.creative.map.twists?.dark) this.world?.goDark();
     if (this.course) this.course.onBest = (t) => this.saveBest(t);
     if (this.gameMode === 'mini' && rules.game === 'sumo') {
@@ -270,6 +272,18 @@ export class Game {
       arena.setConfig(this.arena.getConfig()); e = { k: new Keeper(id, Math.max(0, ['rookie', 'pro', 'allstar'].indexOf(this.settings.difficulty)), bots.findIndex((q) => q.id === id), bots.length === mates.length && bots[0]?.id === id), practice: { arena, id: arena.addCarCustom(m.hitbox, 0), radius: 91 } }; this.keepers.set(id, e);
     }
     e.practice.radius = this.arena.getConfig().ballRadius; return e.k.act(c, this.cur.ball, h, this.path, Number(this.cur.tick), this.goalOf, e.practice);
+  }
+  /** Balls that hunt players: steer them, and throw whoever they catch. */
+  private hunt() {
+    for (const [i, h] of this.hunters) {
+      const b = i < 0 ? this.cur.ball : this.cur.balls[i]?.body; if (!b || (i >= 0 && !this.cur.balls[i].active)) { h.reset(); continue; }
+      const r = h.tick(b, i < 0 ? this.arena.getConfig().ballRadius : this.settings.creative.zones[ballSlots(this.settings.creative.zones)[i].zone].ball!.radius, this.cur.cars);
+      if (r.vel) { if (i < 0) this.arena.setBall({ ...b, vel: r.vel }); else this.arena.setExtraBall(i, true, { ...b, vel: r.vel }); }
+      if (r.marked === this.playerId) this.hud.toast("It's after you!", 900);
+      const c = r.caught === null ? null : this.cur.cars.find((q) => q.id === r.caught);
+      if (c) { const d = [c.body.pos[0] - b.pos[0], c.body.pos[1] - b.pos[1]], l = Math.hypot(d[0], d[1]) || 1; this.arena.setCar({ ...c, onGround: false, body: { ...c.body, vel: [(d[0] / l) * 1300, (d[1] / l) * 1300, 750], angVel: [(-d[1] / l) * 4.5, (d[0] / l) * 4.5, 2] } }); this.world?.burst([...c.body.pos], 'shove'); if (c.id === this.playerId) this.hud.toast('Caught!', 1200); }
+      this.cur = this.arena.getState();
+    }
   }
   private seek() {
     for (const [i, h] of this.seekers) {
@@ -392,7 +406,7 @@ export class Game {
       const s = this.course.starts[0];
       if (this.openWorld && this.mapHasBall) { const r = ((s?.rot ?? 90) * Math.PI) / 180; this.arena.setBall({ ...this.arena.getState().ball, pos: [(s?.x ?? 0) + Math.cos(r) * 1200, (s?.y ?? 0) + Math.sin(r) * 1200, (s?.z ?? 0) + 400], vel: [0, 0, -1], angVel: [0, 0, 0] }); }
     }
-    this.twists?.reset(this.twistApi); this.powers?.reset(); for (const h of this.seekers.values()) h.reset(); for (const e of this.keepers.values()) e.k.reset();
+    this.twists?.reset(this.twistApi); this.powers?.reset(); for (const h of this.seekers.values()) h.reset(); for (const h of this.hunters.values()) h.reset(); for (const e of this.keepers.values()) e.k.reset();
     this.goalResetAt = -1;
     this.countdown = this.settings.mode === 'match' ? COUNTDOWN_TICKS : 0;
     for (const m of this.cars.values()) m.bot?.reset();
@@ -413,7 +427,7 @@ export class Game {
   }
 
   /** Zones and scripts act outside the sim's recorded inputs, so those maps can't be scrubbed. */
-  private get canRewind() { return !this.script && !this.course && !this.round && !this.twists && !this.seekers.size; }
+  private get canRewind() { return !this.script && !this.course && !this.round && !this.twists && !this.seekers.size && !this.hunters.size; }
 
   private resize() {
     const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
@@ -509,7 +523,8 @@ export class Game {
   private tick(a: Actions) {
     if (this.needsPredictor && (!this.path || Number(this.cur.tick) % PATH_EVERY === 0)) {
       const h = this.seekers.get(-1), g = h && h.team >= 0 ? this.goalOf(h.team, this.cur.ball.pos) : null;
-      this.path = predictBall(this.predictor, this.cur.ball, h && g ? (b, n) => ({ ...b, vel: h.steer(b, g, n) }) : undefined);
+      const k = this.hunters.get(-1); let ahead = 0;
+      this.path = predictBall(this.predictor, this.cur.ball, k ? (b, n) => { ahead += n; const at = k.aim(this.cur.cars, ahead); return at ? { ...b, vel: k.steer(b, at, n) } : b; } : h && g ? (b, n) => ({ ...b, vel: h.steer(b, g, n) }) : undefined);
       if (this.settings.prediction) this.world.setPrediction(this.path.pos.flat());
     }
     const inputs = new Map<number, Input>();
@@ -533,7 +548,7 @@ export class Game {
       if (this.mapHasBall && this.openWorld && this.cur.ball.pos[2] < this.settings.creative.map.killZ) this.resetBall();
     }
 
-    if (!this.countdown && this.goalResetAt < 0) { this.twists?.tick(this.cur, this.twistApi); if (this.seekers.size) this.seek(); if (this.powers && !(this.round?.frozen(this.playerId))) this.powers.tick(this.cur, this.usePower, this.powerApi, this.arena.getConfig().ballRadius); }
+    if (!this.countdown && this.goalResetAt < 0) { this.twists?.tick(this.cur, this.twistApi); if (this.seekers.size) this.seek(); if (this.hunters.size) this.hunt(); if (this.powers && !(this.round?.frozen(this.playerId))) this.powers.tick(this.cur, this.usePower, this.powerApi, this.arena.getConfig().ballRadius); }
     this.usePower = false;
 
     if (this.countdown > 0) this.countdown--;

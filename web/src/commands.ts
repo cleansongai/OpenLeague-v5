@@ -1,6 +1,6 @@
 // Every build tool, once. The editor's build modes, the page API, the local HTTP API and the MCP server all run
 // these same commands on a map. Plain data in, plain data out: no DOM, no three.js.
-import { BALL_PRESETS, clampBall, clampMap, clampPiece, clampZone, isMoving, orientedTriangles, pieceTriangles, roadFrames, rotation, GAME_MODES, MAP_LIMIT, MAX_BALLS, ballSlots, PIECE_KINDS, TWISTS, ZONE_KINDS, type AssetLookup, type BallProps, type MapInfo, type Piece, type Zone } from './pieces.ts';
+import { BALL_PRESETS, clampBall, clampMap, clampPiece, clampZone, isMoving, orientedTriangles, pieceTriangles, roadFrames, rotation, setTwist, GAME_MODES, MAP_LIMIT, MAX_BALLS, ballSlots, PIECE_KINDS, TWISTS, ZONE_KINDS, type AssetLookup, type BallProps, type MapInfo, type Piece, type Zone } from './pieces.ts';
 import { Nav } from './nav.ts';
 import { tuckedSpots } from './rounds.ts';
 
@@ -198,7 +198,7 @@ export const COMMANDS: Command[] = [
   { id: 'lava_floor', mode: 'party', title: 'The floor is lava', button: 'Add a lava floor', place: true, help: 'A sheet of lava at this height. Touching it sends you back, or knocks you out in Sumo and Survive.', args: [n('size', 'Across', 9000, 500, 12000, 100)],
     run(d, a) { d.pieces.push(block(a.x, a.y, a.z - 20, a.size, a.size, 24, { color: '#ff5a1f', lava: true })); check(d); return 'Lava floor added'; } },
   // ---------------- Twists ----------------
-  ...TWISTS.map((t): Command => ({ id: `twist_${t.id}`, mode: 'twists', title: t.label, button: 'toggle', help: t.help, args: [c('on', 'On', true), n('value', t.unit || 'Amount', t.def, t.min, t.max, t.step)], run(d, a) { const w = { ...d.map.twists }; if (a.on) w[t.id] = a.value; else delete w[t.id]; if (Object.keys(w).length) d.map.twists = w; else delete d.map.twists; return `${t.label}: ${a.on ? `on${t.unit ? ` (${a.value} ${t.unit})` : ''}` : 'off'}`; } })),
+  ...TWISTS.map((t): Command => ({ id: `twist_${t.id}`, mode: 'twists', title: t.label, button: 'toggle', help: t.help, args: [c('on', 'On', true), n('value', t.unit || 'Amount', t.def, t.min, t.max, t.step)], run(d, a) { const w = setTwist(d.map.twists, t.id, a.on ? a.value : null); if (w) d.map.twists = w; else delete d.map.twists; return `${t.label}: ${a.on ? `on${t.unit ? ` (${a.value} ${t.unit})` : ''}` : 'off'}`; } })),
   // ---------------- anything ----------------
   { id: 'add_piece', mode: 'any', title: 'Add a shape', place: true, help: 'One solid shape. x, y is its middle and z its underside; facing turns it. w is across, l along, h up.', args: [o('kind', 'Shape', 'block', PIECE_KINDS.map((k) => [k.kind, `${k.name}: ${k.help}`])), n('w', 'Width', 0, 0, 12000, 1, '0 = the usual size'), n('l', 'Length', 0, 0, 12000), n('h', 'Height', 0, 0, 12000), { id: 'color', label: 'Colour #rrggbb', type: 'text' }, c('lava', 'Hurts to touch', false), { id: 'more', label: 'Other fields', type: 'json', help: 'Object with pitch, roll, ghost, move {dx,dy,dz,period,phase,axis,rpm}, points, closed, rails, bank' }],
     run(d, a) { const k = PIECE_KINDS.find((q) => q.kind === a.kind)!; d.pieces.push(P({ ...(a.more ?? {}), kind: k.kind, x: a.x, y: a.y, z: a.z, rot: a.facing, w: a.w || k.w, l: a.l || k.l, h: a.h || k.h, color: a.color, lava: a.lava })); check(d); return `${k.name} added (piece ${d.pieces.length - 1})`; } },
