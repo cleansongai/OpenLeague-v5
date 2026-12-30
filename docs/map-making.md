@@ -55,7 +55,7 @@ The four buttons at the top left of the editor swap in tools for one kind of map
 Tick **Lava** on any shape, moving ones and rings included, and touching it sends the car back. **Check this map** lists what would stop a map from playing.
 
 ### Seeker ball
-After a touch the ball curves towards the goal that team scores in, faster each time. If it bounces off the wall behind a goal it turns around. Use the twist for the main ball, or give any placed ball the Seeker preset. On your own maps it looks for Goal zones.
+After a touch the ball curves towards the goal that team scores in, faster each time. If it bounces off the wall behind a goal it turns around. Bots keep goal: they rehearse saves in a hidden copy of the arena while the ball is on its way and play the best one. Rookie misjudges on purpose. Use the twist for the main ball, or give any placed ball the Seeker preset. On your own maps it looks for Goal zones.
 
 ### Power-ups
 Long Punch, Shockwave, Freeze, Magnet, Trade Places, Grapple, Sticky Car, Twister and Dash. Middle mouse, G or the right stick button uses the one you hold. On maps without a main ball only the ones that act on cars are dealt.

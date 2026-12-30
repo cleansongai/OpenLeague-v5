@@ -1,6 +1,6 @@
 // The seeker ball: after a car touches it, it curves towards the goal that team scores in, faster with every touch.
 // Miss, and it comes back off the wall looking for the other goal. Pure maths, also used to predict its path.
-import type { Body, CarState, Input } from '../sim/openleague-sim.ts';
+import type { Arena, Body, CarState, Input } from '../sim/openleague-sim.ts';
 
 export type GoalOf = (team: number, pos: number[]) => number[] | null;
 const len = (v: number[]) => Math.hypot(v[0], v[1], v[2]), DT = 1 / 120;
@@ -9,6 +9,7 @@ export class Homing {
   /** The team it's working for, or -1 before anyone has touched it. */
   team = -1; hits = 0; private last: number[] | null = null; private cool = 0;
   reset() { this.team = -1; this.hits = 0; this.last = null; this.cool = 0; }
+  clone() { const c = new Homing(); c.team = this.team; c.hits = this.hits; c.last = this.last && [...this.last]; c.cool = this.cool; return c; }
   get speed() { return Math.min(4600, 1300 + this.hits * 170); }
   /** Turn a ball for `ticks` ticks; returns its new velocity. */
   steer(b: { pos: number[]; vel: number[] }, goal: number[], ticks = 1): [number, number, number] {
@@ -32,21 +33,94 @@ export class Homing {
 }
 
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a)), clamp = (v: number) => Math.max(-1, Math.min(1, v));
-/** How a bot plays the seeker ball: wait in front of its goal, meet the ball on the way in, hit it back. Null = play normally
- *  (blue takes the kickoff while orange stays home). */
-export function guard(me: CarState, ball: Body, team: number, path: { step: number; pos: number[][] } | null): Input | null {
-  if (!path || (team < 0 && me.team === 0)) return null; const own = me.team === 0 ? -1 : 1, [x, y] = me.body.pos, f = me.body.rot, v = me.body.vel, sp = v[0] * f[0] + v[1] * f[1];
-  if (!me.onGround) return { roll: clamp(f[5] * -2), pitch: clamp(-f[2] * 2), throttle: 1, jump: v[2] > 60 }; // finish the jump, land level
-  const go = (tx: number, ty: number, speed: number): Input => { const e = wrap(Math.atan2(ty - y, tx - x) - Math.atan2(f[1], f[0])); return { throttle: clamp(((Math.abs(e) > 1.2 ? Math.min(speed, 500) : speed) - sp) / 150), steer: clamp(e * 3), handbrake: Math.abs(e) > 1.5 && sp > 350, boost: speed > 1450 && Math.abs(e) < 0.2 && sp < speed - 100 }; };
-  let hx = Math.max(-600, Math.min(600, ball.pos[0] * 0.2));
-  if (team >= 0 && team !== me.team) { // coming for us: where does it cross our line, and when?
-    const i = path.pos.findIndex((p) => p[1] * own > 4250), p = path.pos[i], t = (i * path.step) / 120;
-    if (i >= 0) {
-      hx = Math.max(-850, Math.min(850, p[0])); const gap = y * own - 4250, reach = Math.hypot(p[0] - x, gap); // step out and meet it
-      if (t < 0.2 + reach / 1000 && gap > -100) { const input = go(p[0], own * 4000, 2300); return p[2] > 185 && t < 0.12 + p[2] / 1500 ? { ...input, jump: true } : input; }
-    }
+/** Seconds a car needs to cover `d` uu starting at `v` uu/s, flat out. */
+function runTime(d: number, v: number, boost: boolean) { let t = 0; for (; d > 0 && t < 5; t += 1 / 60) { const a = v < 0 ? 3500 : v < 1400 ? 1600 - v * 1.03 : v < 1410 ? 160 : 0; v = Math.min(2300, v + (a + (boost ? 990 : 0)) / 60); d -= v / 60; } return t; }
+/** Seconds from pressing jump until the car has risen `h` uu (jump held, no second jump). */
+function riseTime(h: number) { let z = 0, v = 292, t = 0; for (; z < h && t < 0.62; t += 1 / 120) { v += (t < 0.2 ? 1458 - 650 : -650) / 120; z += v / 120; } return t; }
+
+/** What to try: be at (x, y) when the ball gets there, leaving at the last moment and jumping `lead` ticks before. */
+interface Plan { at: number; x: number; y: number; margin: number; lead: number; dodge: boolean; }
+interface Mem { jumped: number; go: boolean; }
+/** Steps of a hidden arena in which a keeper tries things out: one car (id) and the ball. */
+export interface Practice { arena: Arena; id: number; radius: number; }
+const clampTo = (v: number, m: number) => Math.max(-m, Math.min(m, v));
+
+/** How a bot plays the seeker ball. While the ball is on its way it practises saves in a hidden copy of the arena, a
+ *  few per frame, and carries out the best one it has found. Between shots it reverses back into goal. */
+export class Keeper {
+  private plan: Plan | null = null; private score = -Infinity; private mem: Mem = { jumped: -1, go: false }; private seenHits = -1; private checked = 0; private rnd: number;
+  private slop: number; private post: number; private every: number; private kicks: boolean; private err = [0, 0]; tries = 0;
+  /** `skill` 0 (beginner) to 2; `post`: which of the team's keepers this is; `kicks`: takes blue's kickoffs. */
+  constructor(id: number, skill: number, post = 0, kicks = post === 0) { this.kicks = kicks; this.rnd = (id * 48271 + 7) >>> 0; this.slop = [1.9, 0.6, 0][skill]; this.every = [10, 5, 3][skill]; this.post = post; }
+  private random() { this.rnd = (Math.imul(this.rnd, 48271) + 11) >>> 0; return (this.rnd >>> 4) / 0x10000000; }
+  reset() { this.plan = null; this.score = -Infinity; this.mem = { jumped: -1, go: false }; this.seenHits = -1; }
+
+  act(me: CarState, ball: Body, h: Homing, path: { step: number; pos: number[][] } | null, tick: number, goal: GoalOf, practice: Practice | null): Input | null {
+    if (!path || (h.team < 0 && me.team === 0 && this.kicks)) return null; // blue takes the kickoff
+    const own = me.team === 0 ? -1 : 1, coming = h.team >= 0 && h.team !== me.team;
+    if (h.hits !== this.seenHits) { this.seenHits = h.hits; this.plan = null; this.score = -Infinity; this.mem = { jumped: -1, go: false }; this.err = [(this.random() - 0.5) * 2, (this.random() - 0.5) * 2]; }
+    if (coming && practice && (tick + this.post) % this.every === 0) this.practise(me, ball, h, path, tick, own, goal, practice);
+    if (coming && this.plan && (this.score > 0 || this.plan.at - tick < 60 || this.mem.jumped >= 0)) { const p = this.plan; return drive(me, ball, h, { ...p, x: p.x + this.err[0] * 130 * this.slop, lead: p.lead < 0 ? -1 : p.lead + this.err[1] * 16 * this.slop }, this.mem, tick, own); }
+    const side = this.post ? (this.post % 2 ? 420 : -420) : 0; return hold(me, coming ? 0 : clampTo(ball.pos[0] * 0.08, 250) + side, ball.pos[0] * 0.3, ball.pos[1], own * (4780 - this.post * 300), own);
   }
-  const hy = own * 4700, d = Math.hypot(hx - x, hy - y); // back to the goal, then turn to face the ball
-  if (d > 260) return go(hx, hy, Math.min(2250, 180 + d * 1.25)); const e = wrap(Math.atan2(-own * 4000, ball.pos[0] * 0.3 - x) - Math.atan2(f[1], f[0]));
-  return Math.abs(e) > 0.35 ? { throttle: 0.5, steer: clamp(e * 3), handbrake: Math.abs(e) > 1.4 } : { throttle: clamp(-sp / 200) };
+
+  /** One more try. Keeps the plan if it beats the one we have. */
+  private practise(me: CarState, ball: Body, h: Homing, path: { step: number; pos: number[][] }, tick: number, own: number, goal: GoalOf, pr: Practice) {
+    const late = this.plan && this.mem.go; let p: Plan, again = false;
+    if (this.plan && this.score > -1e8 && tick - this.checked > 24) { p = this.plan; again = true; this.checked = tick; } // does the plan still work?
+    else if (this.plan && this.random() < (this.score > 0 ? 0.75 : 0.5)) { const q = this.plan, i = Math.max(0, Math.min(path.pos.length - 1, Math.round((q.at - tick) / path.step + (this.random() - 0.5) * 10))), c = path.pos[i]; p = { at: tick + (i + 1) * path.step, x: c[0] + (this.random() - 0.5) * 120, y: c[1], margin: clampTo(q.margin + (this.random() - 0.5) * 0.2, 0.6), lead: q.lead < 0 ? (this.random() < 0.2 ? 20 : -1) : Math.max(2, q.lead + Math.round((this.random() - 0.5) * 16)), dodge: this.random() < 0.15 ? !q.dodge : q.dodge }; }
+    else {
+      const ok: number[] = [], from = me.body.pos[1] * own > 2600 ? 2800 : -2500; path.pos.forEach((c, i) => { const out = c[1] * own; if (out > from && out < 5050 && (me.body.pos[1] - c[1]) * own > -150 && c[2] < 330) ok.push(i); }); if (!ok.length) return;
+      const i = ok[Math.floor(this.random() * ok.length)], c = path.pos[i], rise = c[2] - 17 - 75; p = { at: tick + (i + 1) * path.step, x: c[0], y: c[1], margin: this.random() * 0.35, lead: rise > 0 ? Math.round(riseTime(rise) * 120 + (this.random() - 0.5) * 14) : -1, dodge: this.random() < 0.5 };
+    }
+    if (late && !again && Math.abs(p.at - this.plan!.at) > 30) return; // already running: only small corrections
+    const s = this.rehearse(me, ball, h, p, tick, own, goal, pr); this.tries++;
+    if (again) this.score = s; else if (s > this.score) { this.plan = p; this.score = s; this.checked = tick; }
+  }
+  /** Play it out in the hidden arena. Higher is better; below 0 the ball got past. */
+  private rehearse(me: CarState, ball: Body, h: Homing, p: Plan, tick: number, own: number, goal: GoalOf, pr: Practice): number {
+    const a = pr.arena, H = h.clone(), m = { ...this.mem }, end = p.at + 70 - tick, hits = H.hits; let miss = 1e9, first = -1;
+    a.setCar({ ...me, id: pr.id }); a.setBall(ball);
+    for (let t = 0; t < end; t++) {
+      const s = a.getState(), c = s.cars[0]; a.setInput(pr.id, drive(c, s.ball, H, p, m, tick + t, own)); a.step(1);
+      const n = a.getState(), v = H.tick(n.ball, pr.radius, [{ ...n.cars[0], team: me.team }], goal); if (v) a.setBall({ ...n.ball, vel: v });
+      const b = n.ball.pos, q = n.cars[0].body.pos; miss = Math.min(miss, Math.hypot(b[0] - q[0], b[1] - q[1], b[2] - q[2])); if (b[1] * own > 5130) return -miss;
+      if (H.hits > hits && first < 0) first = t;
+      if (first >= 0 && t > first + 40) { const out = -(v ?? n.ball.vel)[1] * own, up = Math.abs(n.ball.vel[2]); return out > 250 ? 1000 + out - up * 0.3 - Math.max(0, 4300 - p.y * own) * 0.2 - Math.max(0, 3700 - q[1] * own) * 0.3 : -50 + out * 0.1; } // on its way back out?
+    }
+    return first >= 0 ? 500 : -miss;
+  }
+}
+
+/** Carry out a plan. */
+function drive(me: CarState, ball: Body, h: Homing, p: Plan, m: Mem, tick: number, own: number): Input {
+  const [x, y, z] = me.body.pos, f = me.body.rot, v = me.body.vel, sp = v[0] * f[0] + v[1] * f[1], yaw = Math.atan2(f[1], f[0]), t = (p.at - tick) / 120, turn = (tx: number, ty: number) => wrap(Math.atan2(ty - y, tx - x) - yaw);
+  if (m.jumped >= 0 && (tick - m.jumped < 12 || !me.onGround)) {
+    const air = (tick - m.jumped) / 120, near = Math.hypot(ball.pos[0] - x, ball.pos[1] - y, ball.pos[2] - z);
+    if (p.dodge && air > 0.12 && air < 1.2 && !me.hasFlipped && near < 190 + (h.speed + 900) * 0.045) { const e = turn(ball.pos[0], ball.pos[1]); return { jump: air > 0.215 || p.lead < 26, pitch: -Math.cos(e), yaw: Math.sin(e), throttle: 1 }; }
+    if (air < 0.2 && !(p.dodge && p.lead < 26 && air > 0.09)) return { jump: true, throttle: 1, boost: sp < 1900 };
+    return { roll: clamp(f[5] * -2.5), pitch: clamp(-f[2] * 2.5), throttle: 1, boost: near < 900 && Math.abs(f[2]) < 0.3 };
+  }
+  if (!me.onGround) return { roll: clamp(f[5] * -2.5), pitch: clamp(-f[2] * 2.5), throttle: 1 };
+  const d = Math.hypot(p.x - x, p.y - y), e = turn(p.x, p.y), late = t < -0.15;
+  if (!m.go && !late && t > runTime(Math.max(0, d - 130), Math.max(0, sp), me.boost > 0) + p.margin) { // wait, facing the spot
+    if (Math.abs(e) < 0.12) return { throttle: clamp(-sp / 150) }; if (d > 350) return { throttle: clamp((420 - Math.abs(sp)) / 100), steer: clamp(e * 4) }; return hold(me, p.x, ball.pos[0], ball.pos[1], own * 4780, own);
+  }
+  m.go = true;
+  if (p.lead >= 0 && tick >= p.at - p.lead && !late) { m.jumped = tick; return { jump: true, throttle: 1, boost: true }; }
+  if (late) return hold(me, 0, ball.pos[0], ball.pos[1], own * 4780, own);
+  return { throttle: 1, steer: clamp(e * 3.5), boost: Math.abs(e) < 0.35 && sp < 2250, handbrake: Math.abs(e) > 1.4 && sp > 500 };
+}
+
+/** Be at (hx, hy) in front of the goal, facing (fx, fy). */
+function hold(me: CarState, hx: number, fx: number, fy: number, hy: number, own: number): Input {
+  if (!me.onGround) return { roll: clamp(me.body.rot[5] * -2.5), pitch: clamp(-me.body.rot[2] * 2.5), throttle: 1 };
+  const [x, y] = me.body.pos, f = me.body.rot, v = me.body.vel, sp = v[0] * f[0] + v[1] * f[1], yaw = Math.atan2(f[1], f[0]), turn = (tx: number, ty: number) => wrap(Math.atan2(ty - y, tx - x) - yaw), d = Math.hypot(hx - x, hy - y), out = Math.abs(wrap(yaw + (own * Math.PI) / 2)), face = turn(fx, fy);
+  if (d < 110 || (Math.abs(hx - x) < 170 && Math.abs(hy - y) < 260)) return Math.abs(face) > 0.2 && Math.abs(face) < 2.4 ? { throttle: sp < 550 ? 1 : 0, steer: clamp(face * 4), handbrake: Math.abs(face) > 0.9 && sp > 250 } : Math.abs(face) >= 2.4 ? { throttle: 1, steer: Math.sign(face), handbrake: sp > 300 } : { throttle: clamp(-sp / 150) };
+  if (out < 1.15 && d < 3800) { // facing out already: reverse in, no turning round
+    const e = wrap(Math.atan2(own * Math.max(420, (hy - y) * own), hx - x) - yaw - Math.PI), want = -Math.min(1400, Math.sqrt(2 * 1500 * Math.max(0, Math.abs(hy - y) - 40) + 1)); return { throttle: clamp((want - sp) / 120), steer: clamp(-e * 3) };
+  }
+  const go = (tx: number, ty: number, s: number, b: boolean): Input => { const e = turn(tx, ty); return { throttle: clamp((s - sp) / 120), steer: clamp(e * 3.5), handbrake: Math.abs(e) > 1.4 && sp > 500, boost: b && Math.abs(e) < 0.3 && sp < s - 60 }; };
+  if (d < 900) return { ...go(fx, fy, 900, false), handbrake: Math.abs(face) > 0.9 }; // swing round to face out
+  return go(hx, hy, Math.min(2300, 700 + d * 0.8), true);
 }

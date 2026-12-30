@@ -7,7 +7,7 @@ import { Course, type CourseApi } from '../src/course.ts';
 import { Driver, HideSeek, MiniGame, Sumo, SUMO_BUMP, type Round, type RoundApi } from '../src/rounds.ts';
 import { Touch } from '../src/touch.ts';
 import { Twists, type TwistApi } from '../src/twists.ts';
-import { Homing, guard } from '../src/homing.ts';
+import { Homing, Keeper } from '../src/homing.ts';
 import { Powers, POWERS, type PowerApi } from '../src/powers.ts';
 import { Bot, predictBall } from '../src/bots.ts';
 import { BUILT_IN_MAPS } from '../src/maps.ts';
@@ -97,9 +97,17 @@ for (const k of [0.5, 2]) { const h = structuredClone(box), v = (q: number[]) =>
     for (let t = 0; t < 1200; t++) { a.step(1); const s = a.getState(), v = h.tick(s.ball, 91, s.cars, goalOf); if (v) a.setBall({ ...s.ball, vel: v }); fast = Math.max(fast, Math.hypot(...a.getState().ball.vel)); if (a.pollEvents().some((e) => e.type === 1 && e.a === 0)) { in0++; break; } } void id; a.destroy();
   }
   check(in0 >= 3, `the seeker ball finds the goal on its own (${in0}/${n} in 10 s, up to ${fast.toFixed(0)} uu/s)`);
-  const a = sim.createArena({ boostUsedPerSecond: 0 }), pr = sim.createArena(), bots = [new Bot(a.addCar(0, 0), 0, 'pro', 1), new Bot(a.addCar(0, 1), 1, 'pro', 2)], ids = a.getState().cars.map((c) => c.id), h = new Homing(); let goals = 0, top = 0, touches = 0, path = predictBall(pr, a.getState().ball); a.resetKickoff(3);
-  for (let t = 0; t < 120 * 90; t++) { const s = a.getState(); if (t % 6 === 0) path = predictBall(pr, s.ball, h.team >= 0 ? (b, k) => ({ ...b, vel: h.steer(b, goalOf(h.team), k) }) : undefined); bots.forEach((b, i) => a.setInput(ids[i], guard(s.cars[i], s.ball, h.team, path) ?? b.act(s, path))); a.step(1); const q = a.getState(), v = h.tick(q.ball, 91, q.cars, goalOf); if (v) a.setBall({ ...q.ball, vel: v }); top = Math.max(top, h.hits); if (a.pollEvents().some((e) => e.type === 1)) { goals++; touches += h.hits; a.resetKickoff(t); h.reset(); bots.forEach((b) => b.reset()); } }
-  check(goals >= 1 && top >= 3, `bots play a seeker match (${goals} goals in 90 s, longest rally ${top} touches, ${(touches / Math.max(1, goals)).toFixed(1)} on average)`); a.destroy(); pr.destroy();
+  // shots at a goalkeeper, then a match between bots
+  const pr = sim.createArena(), hid = sim.createArena({ boostUsedPerSecond: 0 }), practice = { arena: hid, id: hid.addCar(0, 0), radius: 91 }; let sd = 7; const rnd = () => { sd = (Math.imul(sd, 48271) + 11) >>> 0; return (sd >>> 4) / 0x10000000; };
+  const saves = [0, 0]; for (const skill of [0, 2]) { sd = 7; for (let n = 0; n < 40; n++) {
+    const a = sim.createArena({ boostUsedPerSecond: 0 }), id = a.addCar(0, 1), h = new Homing(), k = new Keeper(5, skill), ang = (rnd() - 0.5) * 2; a.resetKickoff(1); h.team = 0; h.hits = 1 + Math.floor(rnd() * 14); const h0 = h.hits; let path = predictBall(pr, a.getState().ball);
+    a.setCar({ ...a.getState().cars[0], body: { ...still0([(rnd() - 0.5) * 900, 4700 - rnd() * 900, 17]), rot: [0, -1, 0, 1, 0, 0, 0, 0, 1] as never } }); a.setBall({ ...still0([(rnd() - 0.5) * 6000, -4000 + rnd() * 4500, 150 + rnd() * 600]), vel: [Math.sin(ang) * h.speed, Math.cos(ang) * h.speed, (rnd() - 0.3) * 700] as never });
+    for (let t = 0; t < 1080; t++) { const s = a.getState(); if (t % 6 === 0) path = predictBall(pr, s.ball, (b, q) => ({ ...b, vel: h.steer(b, goalOf(h.team), q) })); a.setInput(id, k.act(s.cars[0], s.ball, h, path, t, goalOf, practice) ?? {}); a.step(1); const q = a.getState(), v = h.tick(q.ball, 91, q.cars, goalOf); if (v) a.setBall({ ...q.ball, vel: v }); if (a.pollEvents().some((e) => e.type === 1)) break; if (h.hits > h0 && q.ball.pos[1] < 3000 && q.ball.vel[1] < 0) { saves[skill / 2]++; break; } }
+    a.destroy(); } }
+  check(saves[1] >= 35 && saves[0] >= 24 && saves[0] < saves[1], `goalkeepers save seeker shots: All-Star ${saves[1]}/40, Rookie ${saves[0]}/40`);
+  const a = sim.createArena({ boostUsedPerSecond: 0 }), bots = [0, 1, 2, 3].map((i) => new Bot(a.addCar(0, i % 2), i % 2, 'pro', i + 1)), ids = a.getState().cars.map((c) => c.id), ks = ids.map((id, i) => new Keeper(id, 1, i >> 1)), h = new Homing(), r: number[] = []; let path = predictBall(pr, a.getState().ball); a.resetKickoff(3);
+  for (let t = 0; t < 120 * 150; t++) { const s = a.getState(); if (t % 6 === 0) path = predictBall(pr, s.ball, h.team >= 0 ? (b, k) => ({ ...b, vel: h.steer(b, goalOf(h.team), k) }) : undefined); bots.forEach((b, i) => a.setInput(ids[i], ks[i].act(s.cars[i], s.ball, h, path, t, goalOf, practice) ?? b.act(s, path))); a.step(1); const q = a.getState(), v = h.tick(q.ball, 91, q.cars, goalOf); if (v) a.setBall({ ...q.ball, vel: v }); if (a.pollEvents().some((e) => e.type === 1)) { r.push(h.hits); a.resetKickoff(t); h.reset(); bots.forEach((b) => b.reset()); ks.forEach((k) => k.reset()); } }
+  const avg = [...r, h.hits].reduce((x, y) => x + y, 0) / (r.length + 1); check(avg >= 6, `2v2 bots rally: ${avg.toFixed(1)} touches a goal (${r.join(', ')}, then ${h.hits})`); a.destroy(); pr.destroy(); hid.destroy();
 }
 // ---- power-ups ----
 {
