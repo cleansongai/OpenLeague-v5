@@ -16,7 +16,7 @@ import { Course, fmtTime, type CourseApi } from './course.ts';
 import type { Nav } from './nav.ts';
 import { AirJumps, Knockout, KNOCKOUT_PHYSICS } from './knockout.ts';
 import { Bullet, BULLET_PHYSICS, fly } from './bullet.ts';
-import { BULLET_MOVES, hasMoves, Moves, NO_MOVES, type MoveSet } from './moves.ts';
+import { hasMoves, Moves, NO_MOVES, type MoveSet } from './moves.ts';
 import { Online, quantise, SEND_EVERY, type CarSetup, type Look, type NetInput, type Person, type Setup, type Shared, type StatePacket } from './online.ts';
 import { exportMod, importMod } from './mod.ts';
 import { addAsset, assetBytes } from './assets.ts';
@@ -188,7 +188,7 @@ export class Game {
   /** Everyone for themselves, with lives. */
   private get brawl() { return this.round instanceof Knockout || this.round instanceof Bullet ? this.round : null; }
   private moves: Moves | null = null;
-  private get moveSet(): MoveSet { const m = this.settings.creative.moves; return hasMoves(m) ? m : this.bullet ? BULLET_MOVES : NO_MOVES; }
+  private get moveSet(): MoveSet { const m = this.settings.creative.moves; return hasMoves(m) ? m : NO_MOVES; }
   private setMoves() { const m = this.moveSet; this.moves = hasMoves(m) ? new Moves(m, !this.knockout) : null; if (this.moves) this.moves.free = (this.arena.getConfig().boostUsedPerSecond ?? 1) === 0; }
   private save(s: Settings) { saveSettings(this.guest ? this.guest.home : s); }
   private get hasRounds() { return this.gameMode === 'hide' || this.gameMode === 'mini'; }
@@ -578,7 +578,7 @@ export class Game {
 
   private usePower = false; private powerAsks = new Set<number>();
   private powerHud() {
-    const key = keyLabel(this.settings.keys.power ?? DEFAULT_KEYS.power[0]); if (this.round instanceof Bullet) return { icon: '', name: 'Swing', key, ready: this.round.ready(this.playerId) };
+    const key = keyLabel(this.settings.keys.power ?? DEFAULT_KEYS.power[0]);
     if (!this.powers) return null; const p = this.powers.state(this.playerId);
     return p.power ? { icon: p.power.icon, name: p.power.name, key: `${key} to use`, ready: 1 } : { icon: '', name: 'Next power-up', key: '', ready: Math.max(0, p.ready) };
   }
@@ -829,7 +829,6 @@ export class Game {
     const prey = this.round instanceof Bullet ? this.round.hunt?.prey ?? -1 : -1, turned = prey !== this.preyWas; this.preyWas = prey;
     if (t % 24 && !this.finished && !turned) return; const sh = this.shared(); sh.recharge = this.course ? this.course.recharge.map((r, i) => (r > 0 ? i : -1)).filter((i) => i >= 0) : [];
     if (this.powers) { sh.powers = {}; for (const p of this.online.people) { const q = this.powers.state(p.car); sh.powers[p.car] = { icon: q.power?.icon ?? '', name: q.power?.name ?? '', ready: Math.round(q.ready * 20) / 20 }; } }
-    if (this.round instanceof Bullet) { sh.powers = {}; for (const p of this.online.people) sh.powers[p.car] = { icon: '', name: 'Swing', ready: Math.round(this.round.ready(p.car) * 20) / 20 }; }
     const j = JSON.stringify(sh); if (j !== this.sharedWas) { this.sharedWas = j; this.online.tell({ t: 'ui', ui: sh }); }
   }
 
@@ -888,7 +887,7 @@ export class Game {
     }
     this.arena.step(1); this.arena.pollEvents(); const h = g.shared?.hunt; if (!h && !(was && this.moves)) return;
     const s = this.arena.getState(), me = was && s.cars.find((q) => q.id === this.playerId), n = was && me && this.moves?.after(was, me), p = h && s.cars.find((q) => q.id === h.prey); if (n) this.arena.setCar(n);
-    if (h && p) this.arena.setBall({ ...s.ball, vel: fly(s.ball, p.body.pos, h.speed) }); // the ball flies the way the host flies it
+    if (h && p) this.arena.setBall({ ...s.ball, vel: h.ice ? [0, 0, 0] : fly(s.ball, p.body.pos, h.speed) }); // the ball flies the way the host flies it
   }
   /** A state from the host: go back to it, then replay our own controls up to where we were. */
   private reconcile(g: Guest, p: StatePacket) {
@@ -944,7 +943,7 @@ export class Game {
       this.cam.update(dt, car, toThree(b.rot[0], b.rot[1], b.rot[2]), toThree(...b.vel), ball);
       this.cam.ballCam = wanted;
       this.world.map.update(Number(this.prev.tick) + alpha, car, this.cam.cam.position, c ? { next, recharge: c.recharge, taken: this.gameMode === 'mini' && s0.map.rules.game === 'coins' ? this.round?.taken : undefined } : this.guest ? { next: null, recharge: this.recharges(), taken: undefined } : null);
-      this.world.setDome(sh.dome); this.world.prey = sh.hunt?.prey ?? null;
+      this.world.setDome(sh.dome); this.world.prey = sh.hunt?.prey ?? null; this.world.ice = !!sh.hunt?.ice;
       const s = this.settings;
       const unlimited = (this.arena.getConfig().boostUsedPerSecond ?? 1) === 0;
       this.hud.update({

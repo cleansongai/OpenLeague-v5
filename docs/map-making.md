@@ -66,7 +66,14 @@ Everyone for themselves, three lives each (1 to 9 in the Map panel), up to eight
 - The safe zone shrinks, so nobody can hide. **Party Arenas > Knockout arena** in the Builders tab makes one for you.
 
 ### Bullet Ball
-One ball, and it's after somebody: a red ring marks who. Press the swing key (middle mouse or G) or dodge just as it arrives, and it flies off after whoever your nose points at, 12% faster. Swing too early and you have to wait a second for the next one. Miss and you lose a life; the last car left wins. If the ball gets stuck it comes down from above. **Party Arenas > Bullet Ball arena** makes one: round, square, or with pillars.
+Last car standing, on the rules of Rocket League's limited-time mode. A homing ball is after one car, marked with a red ring, and demolishes it on impact unless that car acts:
+
+- **Attack:** dodge into the ball and it goes after someone else, whoever you dodged towards.
+- **Freeze:** backflip just as it hits and it stops in mid-air for a moment. Then it takes the closest car, so get away from it.
+- **Grab:** hold powerslide while you dodge into a car, and the ball is after them instead.
+- Whoever hit the ball last can't be next. If it's frozen beside you, dodge into it to make it safe for you.
+
+Our own choices, because the official rules don't give numbers: one life (1 to 9 in the Map panel), eight cars with bots in the empty seats, unlimited boost, a 1.5 second freeze, and a ball that gets 9% faster with every parry. If it gets stuck it comes down from above. **Party Arenas > Bullet Ball arena** makes one: round, square, or with pillars.
 
 Hide and Seek is played against bots for now, even in an online game. Bots work out where a car can drive from the map's collision, so they handle imported models too, with limits: they don't jump gaps, use launchers or teleports, or ride moving pieces. Use several Starts so cars don't spawn in a row. A hider who sits somewhere no car can drive to gets a warning, then loses the round.
 

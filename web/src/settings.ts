@@ -84,7 +84,7 @@ export interface CarStyle { body: BodyId; shade: number; accent: number; rims: n
 export const ACTIONS = [
   ['forward', 'Drive forward'], ['back', 'Reverse'], ['left', 'Steer left'], ['right', 'Steer right'],
   ['jump', 'Jump'], ['boost', 'Boost'], ['slide', 'Powerslide / air roll'], ['rollLeft', 'Air roll left'], ['rollRight', 'Air roll right'],
-  ['ballCam', 'Ball cam'], ['reset', 'Reset'], ['kickoff', 'Kickoff'], ['pause', 'Pause / rewind'], ['pop', 'Pop ball'], ['power', 'Use power-up / swing'], ['move1', 'Custom move 1'], ['move2', 'Custom move 2'], ['move3', 'Custom move 3'],
+  ['ballCam', 'Ball cam'], ['reset', 'Reset'], ['kickoff', 'Kickoff'], ['pause', 'Pause / rewind'], ['pop', 'Pop ball'], ['power', 'Use power-up'], ['move1', 'Custom move 1'], ['move2', 'Custom move 2'], ['move3', 'Custom move 3'],
 ] as const;
 export type ActionId = typeof ACTIONS[number][0];
 

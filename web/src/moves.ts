@@ -42,8 +42,6 @@ export const MOVE_SETS: { name: string; blurb: string; set: MoveSet }[] = [
   { name: 'Flyer', blurb: 'Hover, air brake, rocket kick', set: { ...NO_MOVES, list: [lib('Hover'), lib('Air brake', { key: 2 }), lib('Rocket kick', { key: 3 })] } },
   { name: 'Bouncy', blurb: 'Super jump, five more dodges, all of them stronger', set: { ...NO_MOVES, jumps: 5, dodge: 1.5, list: [lib('Super jump'), lib('Ground slam', { key: 1 })] } },
 ];
-/** What Bullet Ball gives everyone when the map has no moves of its own. */
-export const BULLET_MOVES: MoveSet = { ...NO_MOVES, list: [lib('Dash')] };
 export const MAX_MOVES = 6;
 /** [field, label, min, max, step] for the sliders; also the limits for files from other people. */
 export const MOVE_FIELDS = [

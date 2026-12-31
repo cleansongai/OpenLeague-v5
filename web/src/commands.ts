@@ -176,8 +176,8 @@ export const COMMANDS: Command[] = [
       for (const q of z) d.zones.push(Z({ ...q, name: q.kind === 'start' ? q.name : freshName(d, q.name!), x: a.x + q.x!, y: a.y + q.y!, z: a.z + q.z! }));
       openWorld(d, false); d.map.mode = 'mini'; d.map.rules.game = 'knockout'; d.map.rules.rivals = a.rivals; d.map.rules.roundTime = 150; d.map.killZ = a.z - 1500; check(d); return `Knockout arena ready with ${a.rivals} bots`;
     } },
-  { id: 'bullet', mode: 'party', title: 'Bullet Ball arena', button: 'Make the arena', place: true, help: 'A walled floor with one ball that hunts whoever it was sent at. Swing as it arrives to send it on.',
-    args: [n('size', 'Width', 5400, 3000, 9000, 100), { id: 'shape', label: 'Shape', type: 'select', options: [['round', 'Round'], ['square', 'Square'], ['pillars', 'Pillars to hide behind']], def: 'round' }, n('rivals', 'Bots', 5, 1, 7)],
+  { id: 'bullet', mode: 'party', title: 'Bullet Ball arena', button: 'Make the arena', place: true, help: 'A walled floor with one ball that hunts a car at a time. Dodge into it to send it on, backflip to freeze it.',
+    args: [n('size', 'Width', 5400, 3000, 9000, 100), { id: 'shape', label: 'Shape', type: 'select', options: [['round', 'Round'], ['square', 'Square'], ['pillars', 'Pillars to hide behind']], def: 'round' }, n('rivals', 'Bots', 7, 1, 7)],
     run(d, a) {
       const s = a.size, pc: Piece[] = [], glass = { h: 700, color: '#7dd3fc' }, square = a.shape === 'square';
       if (square) { pc.push(block(0, 0, -120, s, s, 120, { color: '#e2e8f0' })); for (const [x, y, r] of [[0, 1, 0], [0, -1, 0], [1, 0, 90], [-1, 0, 90]]) pc.push(P({ kind: 'wall', x: x * (s / 2 + 40), y: y * (s / 2 + 40), z: -60, w: s + 160, l: 80, rot: r, ...glass })); }
@@ -186,7 +186,7 @@ export const COMMANDS: Command[] = [
       d.pieces.push(...place(pc, a.x, a.y, a.z, 0)); d.zones = d.zones.filter((q) => q.kind !== 'start' && !q.main);
       for (let i = 0; i < 8; i++) { const t = (i * 45 + 22.5) * D, r = s * (square ? 0.4 : 0.37), x = Math.cos(t) * r, y = Math.sin(t) * r; d.zones.push(Z({ kind: 'start', name: `Start ${i + 1}`, x: a.x + x, y: a.y + y, z: a.z, rot: (Math.atan2(-y, -x) * 180) / Math.PI })); }
       openWorld(d, true); d.zones.push(Z({ kind: 'ball', name: 'Main ball', main: true, x: a.x, y: a.y, z: a.z + 520, hover: true, ball: { color: '#f43f5e', radius: 80 } as Zone['ball'] }));
-      d.map.mode = 'mini'; d.map.rules.game = 'bullet'; d.map.rules.rivals = a.rivals; d.map.rules.lives = 2; d.map.rules.roundTime = 180; d.map.killZ = a.z - 1200; check(d); return `Bullet Ball arena ready with ${a.rivals} bots`;
+      d.map.mode = 'mini'; d.map.rules.game = 'bullet'; d.map.rules.rivals = a.rivals; d.map.rules.lives = 1; d.map.rules.roundTime = 180; d.map.killZ = a.z - 1200; check(d); return `Bullet Ball arena ready with ${a.rivals} bots`;
     } },
   { id: 'building', mode: 'party', title: 'Building maker', button: 'Make a building', place: true, help: 'A walled building full of rooms joined by doorways, with things to hide behind. Every room can be reached.',
     args: [n('cols', 'Rooms across', 4, 1, 8), n('rows', 'Rooms deep', 4, 1, 8), n('room', 'Room size', 1100, 600, 3000, 50), n('height', 'Wall height', 520, 200, 2000, 20), n('open', 'Extra doorways', 35, 0, 100, 5, '%'), c('furniture', 'Furniture', true), c('spots', 'Hiding spots', true), seed],

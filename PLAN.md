@@ -127,7 +127,7 @@ Goal: beat the UDK + Kismet + map-loader workflow for custom map makers.
 - [ ] Content packs: extra cars, map sets and themes as ordinary `.olmod` mods you switch on. One program, free packs, no separate editor. Waiting for the go-ahead
 - [x] Knockout: attack, block, grab and throw, lives, shrinking safe zone, bots, three templates and an arena builder (`web/src/knockout.ts`, `web/sim/knockout_test.ts`)
 - [x] Online play with friends: a code or two blocks of text, up to eight, matches, Knockout and free driving on the host's map ([docs/online.md](docs/online.md), `web/test_online_browser.py`)
-- [x] Bullet Ball: a hunting ball you swing back, bots, two templates and an arena builder (`web/src/bullet.ts`)
+- [x] Bullet Ball on Rocket League's rules: attack, freeze, grab, last car standing, bots, two templates and an arena builder (`web/src/bullet.ts`)
 - [x] Custom moves: extra dodges, dodge strength and up to six moves made of sliders, for people and bots, online too (`web/src/moves.ts`, `web/sim/bullet_test.ts`, `web/test_bullet_browser.py`)
 - [ ] Custom moves in the MCP server and Lua scripts
 - [ ] Online: Hide and Seek, sumo, coins and race clocks; imported car models; a relay for strict networks

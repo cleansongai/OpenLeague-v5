@@ -13,7 +13,7 @@ An open-source, browser-first rocket-car soccer sandbox with physics faithful en
 - **Sharing:** export/import `.olmod` files now, with a free GitHub-backed mod directory later.
 - **Online with friends:** host, share a six-letter code, play matches or Knockout together ([how to](docs/online.md)).
 - **Knockout:** up to eight cars, three lives, dodge to send them flying, last one wins.
-- **Bullet Ball:** the ball hunts one of you; swing as it arrives to send it at someone else, faster every time.
+- **Bullet Ball:** last car standing. The ball hunts one of you: dodge into it to send it on, backflip to freeze it, or grab a car to pass it over.
 - **Custom moves:** dashes, slams, hovers, extra dodges, or a move of your own made from sliders.
 - **Built-in bots** in the browser. Custom bots (ONNX, scripts, external programs) come with the desktop app.
 

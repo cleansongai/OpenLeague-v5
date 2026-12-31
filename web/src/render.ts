@@ -651,7 +651,7 @@ export class World {
     }
     for (const [id, model] of this.cars) if (!seen.has(id)) { model.dispose(); this.cars.delete(id); this.styleKeys.delete(id); }
     if (this.dome && this.bare) this.dome.visible = false;
-    { const c = this.prey === null || this.bare ? undefined : cur.cars.find((q) => q.id === this.prey), m = this.preyRing; m.visible = !!c; if (c) { const p = prev.cars.find((q) => q.id === c.id) ?? c; m.position.copy(lerpPos(p.body, c.body, alpha)); m.scale.setScalar(95 + Math.sin(t * 12) * 8); } }
+    { const c = this.prey === null || this.bare ? undefined : cur.cars.find((q) => q.id === this.prey), m = this.preyRing; m.visible = !!c; (m.material as THREE.MeshBasicMaterial).color.setHex(this.ice ? 0x38bdf8 : 0xf43f5e); if (c) { const p = prev.cars.find((q) => q.id === c.id) ?? c; m.position.copy(lerpPos(p.body, c.body, alpha)); m.scale.setScalar(95 + Math.sin(t * 12) * 8); } }
     if (this.names.size || this.tags.size) this.drawTags(cur.cars, (id) => spots.get(id) ?? null);
     this.pads.update(cur.padActive, t);
   }
@@ -675,7 +675,7 @@ export class World {
   }
   private dome: THREE.Mesh | null = null;
   /** Bullet Ball: a ring around the car the ball is after. */
-  prey: number | null = null; private made: THREE.Mesh | null = null;
+  prey: number | null = null; ice = false; private made: THREE.Mesh | null = null;
   private get preyRing() { if (!this.made) { this.made = new THREE.Mesh(new THREE.TorusGeometry(1, 0.04, 8, 40), new THREE.MeshBasicMaterial({ color: 0xf43f5e })); this.made.rotation.x = Math.PI / 2; this.scene.add(this.made); } return this.made; }
   /** Knockout's safe zone. */
   setDome(d: { mid: number[]; r: number } | null) {

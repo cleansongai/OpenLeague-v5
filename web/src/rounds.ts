@@ -212,7 +212,7 @@ export class HideSeek implements Round {
 export interface MiniOptions { game: MiniGameId; roundTime: number; }
 export const MINI_GAMES: { id: MiniGameId; name: string; blurb: string }[] = [
   { id: 'knockout', name: 'Knockout', blurb: 'Dodge into cars to send them flying. Dodge back to block, hold powerslide while you dodge to grab, dodge again to throw. Last one with lives left wins.' },
-  { id: 'bullet', name: 'Bullet Ball', blurb: 'The ball hunts one of you. Hit the power-up key or dodge just as it arrives to send it at whoever your nose points at, faster every time. Miss and you lose a life.' },
+  { id: 'bullet', name: 'Bullet Ball', blurb: 'Last car standing. The ball hunts one of you and demolishes on impact. Dodge into it to send it at someone else, backflip as it hits to freeze it, or grab a car (hold powerslide while you dodge) to make them the target.' },
   { id: 'coins', name: 'Collect the coins', blurb: 'Grab every coin before the time runs out. Fastest wins.' },
   { id: 'survive', name: 'Survive', blurb: "Don't get hit by a ball and don't fall off. Longest wins." },
   { id: 'goals', name: 'Goal rush', blurb: 'Put as many balls as you can into the goals before the time runs out. Goals can be worth different points.' },

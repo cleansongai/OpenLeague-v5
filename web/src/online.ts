@@ -7,7 +7,7 @@ import { answerInvite, joinRoom, makeInvite, openRoom, type Room } from './net.t
 import type { Hunt } from './bullet.ts';
 import { BODIES, DEFAULT_SETTINGS, type CarStyle } from './settings.ts';
 
-export const PROTOCOL = 2, MAX_PEOPLE = 8, SEND_EVERY = 4;
+export const PROTOCOL = 3, MAX_PEOPLE = 8, SEND_EVERY = 4;
 export interface Look { name: string; style: CarStyle; preset: number | null; hitbox: HitboxInfo; }
 export interface CarSetup extends Look { id: number; team: number; bot: boolean; }
 export interface Setup { epoch: number; you: number; cars: CarSetup[]; mode: 'freeplay' | 'match'; config: Config; knockout: boolean; }
