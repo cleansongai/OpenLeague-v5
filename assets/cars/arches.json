@@ -1,0 +1,22 @@
+{
+ "arrow": {
+  "front": 47.3,
+  "back": -46.9
+ },
+ "blade": {
+  "front": 47.2,
+  "back": -46.0
+ },
+ "brick": {
+  "front": 38.1,
+  "back": -37.0
+ },
+ "pivot": {
+  "front": 39.7,
+  "back": -38.7
+ },
+ "slab": {
+  "front": 44.1,
+  "back": -43.5
+ }
+}
