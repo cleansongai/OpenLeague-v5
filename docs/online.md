@@ -7,7 +7,7 @@ Up to eight people in one game: matches (bots fill the empty seats), Knockout, B
 2. Your friend opens their own copy of OpenLeague, presses Esc, **Online**, types the code and presses **Join**.
 3. Pick what to play in the **Play** tab. Press Tab to change the map: everyone waits, then gets your changes when you close the editor.
 
-Everyone needs the **same version** of OpenLeague (it says so if they differ). Friends don't need your map or mods: the host's map is sent to them, and their own settings and maps come back when they leave. Imported car models aren't sent; friends see the standard body in your colours. The host's custom moves apply to everyone.
+Everyone needs the **same version** of OpenLeague (it says so if they differ). If you all start it with [`play.py`](../README.md#play-on-your-own-computer-always-up-to-date), you have it. Friends don't need your map or mods: the host's map is sent to them, and their own settings and maps come back when they leave. Imported car models aren't sent; friends see the standard body in your colours. The host's custom moves apply to everyone.
 
 If your copy is on a website, add `#join=CODE` to its address for a link that joins by itself.
 

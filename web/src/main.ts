@@ -3,6 +3,7 @@ import { OpenLeagueSim } from '../sim/openleague-sim.ts';
 import { Game } from './game.ts';
 import { loadSettings, type Settings } from './settings.ts';
 import { connectLive, makeApi } from './live.ts';
+import { watchUpdates } from './update.ts';
 
 const $ = (id: string) => document.getElementById(id)!;
 const status = $('status'), bar = $('load-bar'), start = $('start') as HTMLButtonElement;
@@ -58,3 +59,4 @@ async function boot() {
 }
 
 boot();
+watchUpdates(Number(new URLSearchParams(location.search).get('update-every')) || undefined);

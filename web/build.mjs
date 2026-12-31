@@ -3,6 +3,7 @@
 import { transform } from 'esbuild';
 import { readFile, writeFile, mkdir, readdir, copyFile, rm, cp } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -26,7 +27,14 @@ for (const f of files) {
   await mkdir(dirname(dest), { recursive: true });
   await writeFile(dest, `// Built from ${relative(here, f)} (GPL-3.0). Edit the .ts source, not this file.\n${out}`);
 }
-await copyFile(join(here, 'index.html'), join(dist, 'index.html'));
 await copyFile(wasm, join(dist, 'openleague_sim.wasm'));
 await cp(join(here, 'assets'), join(dist, 'assets'), { recursive: true });
+// name this version after what's in it, and list the files for play.py
+const sha = (b) => createHash('sha256').update(b).digest('hex'), list = {};
+const page = await readFile(join(here, 'index.html'), 'utf8'), note = (await readFile(join(here, 'whats-new.txt'), 'utf8')).trim();
+const names = (await readdir(dist, { recursive: true, withFileTypes: true })).filter((f) => f.isFile()).map((f) => relative(dist, join(f.parentPath, f.name)).replaceAll('\\', '/')).sort();
+for (const f of names) list[f] = sha(await readFile(join(dist, f)));
+const build = sha(JSON.stringify([list, sha(page)])).slice(0, 12), html = page.replace('<meta name="build" content="">', `<meta name="build" content="${build}">`);
+await writeFile(join(dist, 'index.html'), html); list['index.html'] = sha(html);
+await writeFile(join(dist, 'version.json'), JSON.stringify({ build, note, launcher: sha(await readFile(join(here, '..', 'play.py')).catch(() => '')), files: list }, null, 1));
 console.log(`built ${files.length} modules + index.html + wasm -> ${relative(process.cwd(), dist)}`);

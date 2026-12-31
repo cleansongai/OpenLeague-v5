@@ -17,6 +17,11 @@ An open-source, browser-first rocket-car soccer sandbox with physics faithful en
 - **Custom moves:** dashes, slams, hovers, extra dodges, or a move of your own made from sliders.
 - **Built-in bots** in the browser. Custom bots (ONNX, scripts, external programs) come with the desktop app.
 
+## Play on your own computer, always up to date
+Download [`play.py`](https://raw.githubusercontent.com/cleansongai/OpenLeague-v5/play/play.py) (right-click, Save link as), put it in any folder and run `python3 play.py`. You need Python 3.8 or newer. It downloads the game, opens it in your browser, and looks for a new version every time you start it and every few minutes while it runs. Without internet it plays the version you have. Settings and maps stay in your browser, under `http://localhost:8000`.
+
+Releasing (for maintainers): write what's new in `web/whats-new.txt`, commit, run the tests, then `web/release.sh`. It puts the built game on the `play` branch, where `play.py` looks. Test: `python3 web/test_update.py`.
+
 ## Build maps with an AI helper or your own scripts
 OpenLeague has an MCP server and a local API: ask Claude (or any MCP app) for "a 12-ring course that gets tighter" and watch it appear in the open game. See [docs/mcp.md](docs/mcp.md).
 
